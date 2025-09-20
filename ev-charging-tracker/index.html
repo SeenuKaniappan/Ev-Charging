@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EV Charging Tracker</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1><i class="fas fa-charging-station"></i> EV Charging Tracker</h1>
+            <p>Track your electric vehicle charging sessions</p>
+        </header>
+
+        <main>
+            <!-- Add Charging Session Form -->
+            <section class="form-section">
+                <h2><i class="fas fa-plus-circle"></i> Add Charging Session</h2>
+                <form id="charging-form">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="date">Date</label>
+                            <input type="date" id="date" name="date" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="start-time">Start Time</label>
+                            <input type="time" id="start-time" name="start-time" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="end-time">End Time</label>
+                            <input type="time" id="end-time" name="end-time" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="location">Location</label>
+                            <input type="text" id="location" name="location" placeholder="e.g., Home, Tesla Supercharger" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="charger-type">Charger Type</label>
+                            <select id="charger-type" name="charger-type" required>
+                                <option value="">Select charger power</option>
+                                <option value="3.2 kW">3.2 kW</option>
+                                <option value="7.2 kW">7.2 kW</option>
+                                <option value="22 kW">22 kW</option>
+                                <option value="60 kW">60 kW</option>
+                            </select>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="start-battery">Start Battery %</label>
+                            <input type="number" id="start-battery" name="start-battery" min="0" max="100" placeholder="e.g., 20" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="end-battery">End Battery %</label>
+                            <input type="number" id="end-battery" name="end-battery" min="0" max="100" placeholder="e.g., 80" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="meter-start">Initial Meter (kWh)</label>
+                            <input type="number" id="meter-start" name="meter-start" step="0.01" placeholder="e.g., 1250.00">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="meter-end">End Meter (kWh)</label>
+                            <input type="number" id="meter-end" name="meter-end" step="0.01" placeholder="e.g., 1262.35">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="tariff">Tariff (₹/kWh)</label>
+                            <input type="number" id="tariff" name="tariff" step="0.01" placeholder="e.g., 8.00" value="8.00">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="energy-added">Energy Added (kWh)</label>
+                            <input type="number" id="energy-added" name="energy-added" step="0.01" placeholder="Auto-calculated" readonly>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="cost">Cost (₹)</label>
+                            <input type="number" id="cost" name="cost" step="0.01" placeholder="Auto-calculated" readonly>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="duration">Duration (minutes)</label>
+                            <input type="number" id="duration" name="duration" placeholder="e.g., 60">
+                        </div>
+                        
+                        <div class="form-group full-width">
+                            <label for="notes">Notes</label>
+                            <textarea id="notes" name="notes" placeholder="Any additional notes about this charging session..."></textarea>
+                        </div>
+                    </div>
+                    
+                    <button type="submit" class="btn-primary">
+                        <i class="fas fa-save"></i> Save Charging Session
+                    </button>
+                </form>
+            </section>
+
+            <!-- Statistics Section -->
+            <section class="stats-section">
+                <h2><i class="fas fa-chart-bar"></i> Charging Statistics</h2>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <i class="fas fa-bolt"></i>
+                        <h3>Total Sessions</h3>
+                        <p id="total-sessions">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <i class="fas fa-battery-full"></i>
+                        <h3>Total Units (kWh)</h3>
+                        <p id="total-energy">0</p>
+                    </div>
+                    <div class="stat-card">
+                        <i class="fas fa-dollar-sign"></i>
+                        <h3>Total Cost (₹)</h3>
+                        <p id="total-cost">₹0.00</p>
+                    </div>
+                    <div class="stat-card">
+                        <i class="fas fa-battery-three-quarters"></i>
+                        <h3>Total Battery Increase (%)</h3>
+                        <p id="total-battery-increase">0%</p>
+                    </div>
+                    <div class="stat-card">
+                        <i class="fas fa-hourglass-half"></i>
+                        <h3>Total Duration (hours)</h3>
+                        <p id="total-duration-hours">0 h</p>
+                    </div>
+                    <div class="stat-card">
+                        <i class="fas fa-clock"></i>
+                        <h3>Avg Duration</h3>
+                        <p id="avg-duration">0 min</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Charging History -->
+            <section class="history-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-history"></i> Charging History</h2>
+                    <div class="controls">
+                        <button id="export-btn" class="btn-secondary">
+                            <i class="fas fa-download"></i> Export Data
+                        </button>
+                        <button id="clear-data-btn" class="btn-danger">
+                            <i class="fas fa-trash"></i> Clear All Data
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="table-container">
+                    <table id="charging-history">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Start Time</th>
+                                <th>End Time</th>
+                                <th>Location</th>
+                                <th>Charger Type</th>
+                                <th>Battery %</th>
+                                <th>Battery Δ%</th>
+                                <th>Energy (kWh)</th>
+                                <th>Cost (₹)</th>
+                                <th>Duration</th>
+                                <th>Duration (hours)</th>
+                                <th>Avg kW</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-tbody">
+                            <!-- Charging sessions will be populated here -->
+                        </tbody>
+                    </table>
+                </div>
+                
+                <div id="no-data-message" class="no-data">
+                    <i class="fas fa-battery-empty"></i>
+                    <p>No charging sessions recorded yet. Add your first session above!</p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
