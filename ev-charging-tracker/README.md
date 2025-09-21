@@ -1,4 +1,35 @@
+### Import Format
+- Supported: CSV (`.csv`) and Excel (`.xlsx`/`.xls`) via SheetJS (CDN)
+- Recommended columns (case-insensitive; similar to exported headers):
+  - Date, Start Time, End Time, Location, Charger Type, Start Battery %, End Battery %, Initial Meter (kWh), End Meter (kWh), Tariff (₹/kWh), Energy Added (kWh), Cost (₹), Duration (min), Duration (hours), Avg kW, Notes
+- Notes:
+  - If Energy/Cost/Duration are missing, the app will compute them when possible (e.g., from meter readings, tariff, or start/end time)
+  - Imported sessions are added to the top of your current user’s history
+  - Data is per-user. Ensure you are logged in to the intended user before importing
+
 # EV Charging Tracker
+### Local Development (Recommended)
+Some features like password hashing rely on the Web Crypto API (`crypto.subtle`), which requires a secure context (HTTPS or localhost). To ensure everything works:
+
+Option A: Using Node (recommended)
+- Prerequisites: Node.js installed
+- Steps:
+  1. Install dependencies (none required)
+  2. Start the local server:
+     - `npm start`
+     - Or `node server.js`
+  3. Open http://localhost:8080 in your browser
+
+Option B: Any static server
+- Use VS Code Live Server or `python -m http.server` from this folder
+- Open the served URL in your browser
+
+### User Accounts and Data Isolation
+- Accounts are stored in `localStorage` under `evUsers` with hashed passwords (SHA-256)
+- Current user is stored under `evCurrentUser`
+- Charging sessions are stored per-user under `evChargingSessions:<username>` (guest uses `evChargingSessions:guest`)
+- To reset, clear these keys in DevTools > Application > Local Storage
+
 
 A modern, responsive web application for tracking your electric vehicle charging sessions. Keep detailed records of your charging history, monitor costs, and analyze your charging patterns.
 
@@ -33,12 +64,23 @@ A modern, responsive web application for tracking your electric vehicle charging
 - Real-time statistics updates
 - Hover effects and visual feedback
 
+### 📦 PWA (Installable App)
+- Install to home screen from Chrome/Edge (Desktop/Mobile): open the site and choose "Install" or "Add to Home Screen"
+- Works offline via Service Worker cache
+- Standalone, full-screen experience
+
 ## Getting Started
+
+### Quick Start (Windows)
+1. Double-click `start-8081.cmd` in the project folder
+2. Your browser will open at http://localhost:8081
+3. Always use this URL so your local data (users/sessions) stays consistent
 
 ### Installation
 1. Download or clone this repository
-2. Open `index.html` in your web browser
-3. Start tracking your EV charging sessions!
+2. For full functionality (including login/registration hashing), run a local server (see Local Development below)
+3. Or open `index.html` directly in your web browser for basic usage
+4. Start tracking your EV charging sessions!
 
 ### Usage
 1. **Add a Charging Session**: Fill out the form with your charging details and click "Save Charging Session"
@@ -46,6 +88,7 @@ A modern, responsive web application for tracking your electric vehicle charging
 3. **Review History**: Scroll down to see all your previous charging sessions in a table
 4. **Export Data**: Click "Export Data" to download your charging history as a CSV file
 5. **Delete Sessions**: Use the trash icon in the history table to remove individual sessions
+6. **Import Data**: Click "Template CSV" to download a sample, fill in rows, then click "Import Data" and pick your CSV/Excel file
 
 ### Keyboard Shortcuts
 - `Ctrl/Cmd + S`: Save the current form (submit)

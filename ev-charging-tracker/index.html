@@ -4,14 +4,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EV Charging Tracker</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=3">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#667eea">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <!-- Optional: supply apple-touch-icon if icons are added under /icons/ -->
+    <!-- <link rel="apple-touch-icon" href="/icons/icon-192.png"> -->
+    <!-- SheetJS for Excel (XLSX) import support -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
     <div class="container">
         <header>
             <h1><i class="fas fa-charging-station"></i> EV Charging Tracker</h1>
             <p>Track your electric vehicle charging sessions</p>
+            <div class="auth-controls">
+                <div id="auth-status" class="auth-status"></div>
+                <div class="auth-buttons">
+                    <button id="login-btn" class="btn-secondary"><i class="fas fa-right-to-bracket"></i> Login</button>
+                    <button id="register-btn" class="btn-primary"><i class="fas fa-user-plus"></i> Register</button>
+                    <button id="manage-btn" class="btn-secondary" style="display:none;" title="Manage users (admins only)"><i class="fas fa-user-gear"></i> Manage</button>
+                    <button id="logout-btn" class="btn-danger" style="display:none;"><i class="fas fa-right-from-bracket"></i> Logout</button>
+                </div>
+            </div>
         </header>
 
         <main>
@@ -145,6 +162,20 @@
                 <div class="section-header">
                     <h2><i class="fas fa-history"></i> Charging History</h2>
                     <div class="controls">
+                        <input type="file" id="import-file" accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" style="display:none" />
+                        <button id="import-btn" class="btn-secondary">
+                            <i class="fas fa-file-import"></i> Import Data
+                        </button>
+                        <button id="template-btn" class="btn-secondary" title="Download template CSV to fill and import">
+                            <i class="fas fa-file-csv"></i> Template CSV
+                        </button>
+                        <input type="file" id="session-restore-file" accept="application/json" style="display:none" />
+                        <button id="session-backup-btn" class="btn-secondary" title="Backup current user's sessions to JSON">
+                            <i class="fas fa-download"></i> Backup (JSON)
+                        </button>
+                        <button id="session-restore-btn" class="btn-secondary" title="Restore sessions from JSON">
+                            <i class="fas fa-upload"></i> Restore (JSON)
+                        </button>
                         <button id="export-btn" class="btn-secondary">
                             <i class="fas fa-download"></i> Export Data
                         </button>
@@ -187,6 +218,82 @@
         </main>
     </div>
 
-    <script src="script.js"></script>
+    <!-- Auth Modal -->
+    <div id="auth-modal" class="modal" aria-hidden="true" role="dialog">
+        <div class="modal-content">
+            <button type="button" class="modal-close" id="auth-close" aria-label="Close">
+                <i class="fas fa-times"></i>
+            </button>
+            <div class="modal-header">
+                <h2><i class="fas fa-user-lock"></i> Account</h2>
+                <div class="tab-switch">
+                    <button id="tab-login" class="tab active">Login</button>
+                    <button id="tab-register" class="tab">Register</button>
+                    <button id="tab-manage" class="tab" title="Manage registered user accounts">Manage</button>
+                </div>
+            </div>
+
+            <div class="modal-body">
+                <!-- Login Form -->
+                <form id="login-form" class="auth-form" autocomplete="on">
+                    <div class="form-group">
+                        <label for="login-username">Username</label>
+                        <input type="text" id="login-username" name="username" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="login-password">Password</label>
+                        <input type="password" id="login-password" name="password" required>
+                    </div>
+                    <button type="submit" class="btn-primary"><i class="fas fa-right-to-bracket"></i> Login</button>
+                </form>
+
+                <!-- Register Form -->
+                <form id="register-form" class="auth-form" style="display:none;" autocomplete="on">
+                    <div class="form-group">
+                        <label for="reg-username">Username</label>
+                        <input type="text" id="reg-username" name="username" minlength="3" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="reg-email">Email</label>
+                        <input type="email" id="reg-email" name="email" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="reg-password">Password</label>
+                        <input type="password" id="reg-password" name="password" minlength="6" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="reg-confirm">Confirm Password</label>
+                        <input type="password" id="reg-confirm" name="confirm" minlength="6" required>
+                    </div>
+                    <button type="submit" class="btn-primary"><i class="fas fa-user-plus"></i> Create Account</button>
+                </form>
+
+                <!-- Manage Accounts -->
+                <div id="manage-accounts" class="auth-form" style="display:none;">
+                    <div class="form-group">
+                        <label>Registered Users</label>
+                        <div id="users-list" style="max-height:260px; overflow:auto; border:1px solid #e2e8f0; border-radius:8px; padding:8px;
+                        ">
+                            <!-- Users will be rendered here -->
+                        </div>
+                        <p class="small-note" style="margin-top:8px; color:#718096;">
+                            Deleting a user will permanently remove their account and locally stored charging sessions for that user.
+                        </p>
+                        <div class="controls" style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+                            <input type="file" id="users-import-file" accept="application/json" style="display:none" />
+                            <button id="users-export-btn" class="btn-secondary" title="Download accounts (with roles) as JSON">
+                                <i class="fas fa-download"></i> Export Users (JSON)
+                            </button>
+                            <button id="users-import-btn" class="btn-secondary" title="Import accounts from JSON (admins only)">
+                                <i class="fas fa-upload"></i> Import Users (JSON)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js?v=3"></script>
 </body>
 </html>

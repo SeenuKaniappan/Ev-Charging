@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Generate PWA Icons</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", sans-serif; padding: 24px; background:#f6f7fb; color:#1f2937; }
+    .wrap { max-width: 900px; margin: 0 auto; background:#fff; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.06); padding: 24px; }
+    h1 { margin-top: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; background: #fff; }
+    label { display:block; font-weight:600; margin: 8px 0 4px; }
+    input[type="text"], input[type="color"] { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; }
+    .row { display:flex; gap: 8px; align-items:center; flex-wrap: wrap; }
+    button { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color:#fff; border:none; padding:10px 14px; border-radius:8px; font-weight:600; cursor:pointer; }
+    button.secondary { background:#4b5563; }
+    .preview { display:flex; gap: 12px; align-items:center; flex-wrap:wrap; }
+    .preview canvas { border-radius: 16px; border:1px solid #e5e7eb; }
+    .small-note { color:#6b7280; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Generate PWA Icons</h1>
+    <p>Use this tool to generate placeholder icons for your PWA. Customize colors and text, then download the 192px and 512px icons (regular and maskable).</p>
+
+    <div class="grid">
+      <div class="card">
+        <label for="bg">Background</label>
+        <input id="bg" type="color" value="#667eea">
+        <label for="fg">Foreground</label>
+        <input id="fg" type="color" value="#ffffff">
+        <label for="accent">Accent</label>
+        <input id="accent" type="color" value="#764ba2">
+        <label for="text">Text (2-3 chars)</label>
+        <input id="text" type="text" maxlength="3" value="EV">
+        <div class="row" style="margin-top:12px;">
+          <button id="refresh">Refresh Preview</button>
+        </div>
+        <p class="small-note">Tip: Use 2 letters like "EV" or ":)"</p>
+      </div>
+
+      <div class="card">
+        <div class="preview">
+          <div>
+            <canvas id="c192" width="192" height="192"></canvas>
+            <div class="small-note">192x192</div>
+          </div>
+          <div>
+            <canvas id="c512" width="256" height="256" style="width:256px;height:256px"></canvas>
+            <div class="small-note">Preview of 512x512</div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <button id="dl192">Download icon-192.png</button>
+          <button id="dl512">Download icon-512.png</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <p><strong>Maskable versions</strong> keep important content within the safe zone so Android can crop different shapes cleanly.</p>
+        <div class="preview">
+          <div>
+            <canvas id="m192" width="192" height="192"></canvas>
+            <div class="small-note">maskable 192x192</div>
+          </div>
+          <div>
+            <canvas id="m512" width="256" height="256" style="width:256px;height:256px"></canvas>
+            <div class="small-note">Preview of maskable 512x512</div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <button id="dlm192">Download maskable-192.png</button>
+          <button id="dlm512">Download maskable-512.png</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="small-note" style="margin-top:12px;">Place the downloaded PNGs into the <code>icons/</code> folder so they are served at <code>/icons/...</code>.</p>
+  </div>
+
+  <script>
+    function drawIcon(ctx, size, { bg, accent, fg, text, maskable }) {
+      const dpr = 1; // canvas is sized in CSS pixels to avoid blurry download
+      ctx.clearRect(0, 0, size, size);
+
+      // Background
+      const grd = ctx.createLinearGradient(0, 0, size, size);
+      grd.addColorStop(0, bg);
+      grd.addColorStop(1, accent);
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, size, size);
+
+      // Optional maskable safe zone (just draw content within 80% circle)
+      let inset = 0;
+      if (maskable) {
+        inset = Math.round(size * 0.1);
+      }
+
+      // Decorative bolt icon-like shape
+      ctx.save();
+      ctx.translate(size/2, size/2);
+      ctx.rotate(-15 * Math.PI/180);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      const bolt = new Path2D('M 0 -60 L 20 -5 L 5 -5 L 10 40 L -20 -10 L -5 -10 Z');
+      const scale = size / 192; // scale relative to 192 baseline
+      ctx.scale(scale, scale);
+      ctx.fill(bolt);
+      ctx.restore();
+
+      // Text
+      ctx.fillStyle = fg;
+      ctx.font = `${Math.round(size * 0.36)}px system-ui, Segoe UI, Arial`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.save();
+      ctx.beginPath();
+      if (maskable) {
+        // Clip to a rounded rect (maskable safe area)
+        const r = Math.round(size * 0.18);
+        const x = inset, y = inset, w = size - inset*2, h = size - inset*2;
+        roundRectPath(ctx, x, y, w, h, r);
+        ctx.clip();
+      }
+      ctx.fillText(text || 'EV', size/2, size/2 + 6);
+      ctx.restore();
+
+      // Subtle inner highlight
+      const ring = ctx.createRadialGradient(size/2, size/2, size*0.1, size/2, size/2, size*0.7);
+      ring.addColorStop(0, 'rgba(255,255,255,0.12)');
+      ring.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = ring;
+      ctx.beginPath();
+      ctx.arc(size/2, size/2, size/2 - 2, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    function roundRectPath(ctx, x, y, w, h, r) {
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function downloadCanvas(canvas, filename, sizeOut) {
+      // Ensure output PNG is exact size by drawing on an offscreen canvas
+      const out = document.createElement('canvas');
+      out.width = sizeOut; out.height = sizeOut;
+      const octx = out.getContext('2d');
+      octx.drawImage(canvas, 0, 0, sizeOut, sizeOut);
+      const url = out.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+    }
+
+    const bgEl = document.getElementById('bg');
+    const fgEl = document.getElementById('fg');
+    const accentEl = document.getElementById('accent');
+    const textEl = document.getElementById('text');
+
+    const c192 = document.getElementById('c192');
+    const c512 = document.getElementById('c512');
+    const m192 = document.getElementById('m192');
+    const m512 = document.getElementById('m512');
+
+    function renderAll() {
+      const opts = { bg: bgEl.value, fg: fgEl.value, accent: accentEl.value, text: textEl.value.toUpperCase(), maskable:false };
+      drawIcon(c192.getContext('2d'), 192, opts);
+      drawIcon(c512.getContext('2d'), 256, opts);
+      const mopts = { ...opts, maskable: true };
+      drawIcon(m192.getContext('2d'), 192, mopts);
+      drawIcon(m512.getContext('2d'), 256, mopts);
+    }
+
+    document.getElementById('refresh').addEventListener('click', renderAll);
+    bgEl.addEventListener('input', renderAll);
+    fgEl.addEventListener('input', renderAll);
+    accentEl.addEventListener('input', renderAll);
+    textEl.addEventListener('input', renderAll);
+
+    document.getElementById('dl192').addEventListener('click', () => downloadCanvas(c192, 'icon-192.png', 192));
+    document.getElementById('dl512').addEventListener('click', () => downloadCanvas(c512, 'icon-512.png', 512));
+    document.getElementById('dlm192').addEventListener('click', () => downloadCanvas(m192, 'maskable-192.png', 192));
+    document.getElementById('dlm512').addEventListener('click', () => downloadCanvas(m512, 'maskable-512.png', 512));
+
+    // initial render
+    renderAll();
+  </script>
+</body>
+</html>
