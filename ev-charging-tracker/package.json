@@ -1,0 +1,11 @@
+{
+  "name": "ev-charging-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EV Charging Tracker - static site with simple local dev server",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "",
+  "license": "MIT"
+}
