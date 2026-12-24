@@ -213,6 +213,24 @@ class EVChargingTracker {
         }
     }
 
+    finishSession(id) {
+        const session = this.chargingSessions.find(s => s.id === id);
+        if (!session) return;
+        const now = new Date();
+        const hhmm = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+        const endTime = prompt('End time (HH:MM)', hhmm);
+        if (!endTime) return;
+        const endBattery = prompt('End battery %', '');
+        if (endBattery === null || endBattery === '') return;
+        session.endTime = endTime;
+        session.endBattery = parseFloat(endBattery);
+        session.duration = this.getDurationMinutes(session.date, session.startTime, endTime);
+        session.durationHours = +(session.duration / 60).toFixed(2);
+        this.saveData();
+        this.updateDisplay();
+        this.showMessage('Charging session finished!', 'success');
+    }
+
     updateDisplay() {
         const authed = this.isAuthenticated();
         this.toggleUIForAuth(authed);
@@ -292,10 +310,10 @@ class EVChargingTracker {
             <tr class="fade-in">
                 <td>${this.formatDate(session.date)}</td>
                 <td>${session.startTime || ''}</td>
-                <td>${session.endTime || ''}</td>
+                <td>${session.endTime || 'Charging…'}</td>
                 <td>${session.location}</td>
                 <td>${session.chargerType}</td>
-                <td>${session.startBattery}% → ${session.endBattery}%</td>
+                <td>${session.startBattery}% → ${isNaN(endB) ? '…' : session.endBattery + '%'}</td>
                 <td>${deltaB}%</td>
                 <td>${(session.energyAdded || 0).toFixed(2)} kWh</td>
                 <td>₹${(session.cost || 0).toFixed(2)}</td>
@@ -303,6 +321,7 @@ class EVChargingTracker {
                 <td>${hours.toFixed(2)} h</td>
                 <td>${avgKw.toFixed(2)}</td>
                 <td>
+                    ${session.endTime ? '' : `<button class="finish-btn" onclick="tracker.finishSession(${session.id})" title="Finish session">Finish</button>`}
                     <button class="delete-btn" onclick="tracker.deleteSession(${session.id})" title="Delete session">
                         <i class="fas fa-trash"></i>
                     </button>
