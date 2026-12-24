@@ -51,6 +51,12 @@ A modern, responsive web application for tracking your electric vehicle charging
 - Total cost spent on charging
 - Average charging duration
 
+### 📊 Monthly Cost Chart, Petrol Savings & Reminder
+- **Monthly Charging Cost chart**: Bar chart of charging cost per month for the last 12 months, calculated from your saved sessions
+- **Petrol vs EV Savings**: Estimates distance from total kWh charged × EV efficiency (km/kWh, editable), then compares your EV charging cost with the petrol cost for the same distance using editable petrol price (₹/litre) and petrol mileage (km/litre). Defaults: ₹102/litre, 15 km/litre, 6 km/kWh
+- **Charging Reminder**: In-app reminder when it has been a set number of days since your last charge, or when an entered current battery % is at/below your threshold. Optional browser notifications (checked when the app is opened, as this is a static PWA with no server)
+- Feature settings are saved per user in `localStorage` under `evFeatureSettings:<username>`
+
 ### 💾 Data Management
 - **Local Storage**: All data is stored locally in your browser
 - **Export Function**: Download your data as CSV for external analysis
@@ -149,8 +155,7 @@ The app includes sample charging sessions to demonstrate functionality. These wi
 
 ## Future Enhancements
 Potential features that could be added:
-- Charts and graphs for data visualization
-- Monthly/yearly summaries
+- Yearly summaries
 - Cost per kWh calculations
 - Integration with charging network APIs
 - Photo attachments for charging sessions

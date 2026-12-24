@@ -81,6 +81,7 @@ class EVChargingTracker {
                 sessionRestoreFile.value = '';
             });
         }
+        this.bindInsightEvents();
     }
 
     isAuthenticated() {
@@ -232,11 +233,13 @@ class EVChargingTracker {
                 noDataMessage.style.display = 'block';
                 noDataMessage.querySelector('p').textContent = 'Please log in to view your charging history.';
             }
+            this.renderInsights();
             return;
         }
         // Authenticated: normal render
         this.updateStatistics();
         this.updateHistory();
+        this.renderInsights();
     }
 
     updateStatistics() {
@@ -330,7 +333,7 @@ class EVChargingTracker {
                 el.disabled = !authed;
             });
         }
-        const idsToToggle = ['import-btn', 'template-btn', 'export-btn', 'clear-data-btn'];
+        const idsToToggle = ['import-btn', 'template-btn', 'export-btn', 'clear-data-btn', 'petrol-price', 'petrol-mileage', 'ev-efficiency', 'reminder-enabled', 'reminder-days', 'reminder-battery-threshold', 'reminder-current-battery', 'reminder-notify-btn'];
         idsToToggle.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.disabled = !authed;
@@ -633,6 +636,217 @@ class EVChargingTracker {
             this.showMessage('All data cleared successfully!', 'success');
         }
     }
+
+    // ---- Insights: monthly chart, petrol comparison, charging reminder ----
+    getFeatureSettings() {
+        const defaults = {
+            petrolPrice: 102, petrolMileage: 15, evEfficiency: 6,
+            reminderEnabled: true, reminderDays: 3, batteryThreshold: 20,
+            currentBattery: '', lastNotifiedDate: ''
+        };
+        try {
+            const raw = localStorage.getItem(`evFeatureSettings:${this.currentUser || 'guest'}`);
+            return { ...defaults, ...(raw ? JSON.parse(raw) : {}) };
+        } catch (error) {
+            return defaults;
+        }
+    }
+
+    saveFeatureSettings(partial) {
+        try {
+            const next = { ...this.getFeatureSettings(), ...partial };
+            localStorage.setItem(`evFeatureSettings:${this.currentUser || 'guest'}`, JSON.stringify(next));
+            return next;
+        } catch (error) {
+            console.error('Error saving feature settings:', error);
+            return this.getFeatureSettings();
+        }
+    }
+
+    bindInsightEvents() {
+        const settings = this.getFeatureSettings();
+        const setVal = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+        setVal('petrol-price', settings.petrolPrice);
+        setVal('petrol-mileage', settings.petrolMileage);
+        setVal('ev-efficiency', settings.evEfficiency);
+        setVal('reminder-enabled', settings.reminderEnabled ? 'on' : 'off');
+        setVal('reminder-days', settings.reminderDays);
+        setVal('reminder-battery-threshold', settings.batteryThreshold);
+        setVal('reminder-current-battery', settings.currentBattery);
+
+        // Bind once only: a new tracker is created on user switch, so handlers
+        // delegate to the current global tracker instead of capturing `this`.
+        const bindOnce = (id, event, handler) => {
+            const el = document.getElementById(id);
+            if (!el || el.dataset.insightBound) return;
+            el.dataset.insightBound = '1';
+            el.addEventListener(event, handler);
+        };
+        const num = (id) => parseFloat(document.getElementById(id).value);
+        bindOnce('petrol-price', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ petrolPrice: num('petrol-price') }); tracker.renderPetrolComparison(); } });
+        bindOnce('petrol-mileage', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ petrolMileage: num('petrol-mileage') }); tracker.renderPetrolComparison(); } });
+        bindOnce('ev-efficiency', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ evEfficiency: num('ev-efficiency') }); tracker.renderPetrolComparison(); } });
+        bindOnce('reminder-enabled', 'change', () => { if (tracker) { tracker.saveFeatureSettings({ reminderEnabled: document.getElementById('reminder-enabled').value === 'on' }); tracker.renderReminder(); } });
+        bindOnce('reminder-days', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ reminderDays: num('reminder-days') }); tracker.renderReminder(); } });
+        bindOnce('reminder-battery-threshold', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ batteryThreshold: num('reminder-battery-threshold') }); tracker.renderReminder(); } });
+        bindOnce('reminder-current-battery', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ currentBattery: document.getElementById('reminder-current-battery').value }); tracker.renderReminder(); } });
+        bindOnce('reminder-notify-btn', 'click', async () => {
+            if (!tracker) return;
+            if (!('Notification' in window)) {
+                tracker.showMessage('Browser notifications are not supported on this device/browser.', 'error');
+                return;
+            }
+            try {
+                const permission = await Notification.requestPermission();
+                if (permission === 'granted') {
+                    tracker.saveFeatureSettings({ lastNotifiedDate: '' });
+                    tracker.showMessage('Browser notifications enabled for charging reminders.', 'success');
+                } else {
+                    tracker.showMessage('Notifications were not allowed. In-app reminders will still show here.', 'error');
+                }
+            } catch (error) {
+                tracker.showMessage('Could not enable notifications. In-app reminders will still show here.', 'error');
+            }
+            tracker.renderReminder();
+        });
+    }
+
+    renderInsights() {
+        this.renderMonthlyChart();
+        this.renderPetrolComparison();
+        this.renderReminder();
+    }
+
+    renderMonthlyChart() {
+        const chart = document.getElementById('monthly-chart');
+        const empty = document.getElementById('monthly-chart-empty');
+        if (!chart) return;
+        if (!this.isAuthenticated() || this.chargingSessions.length === 0) {
+            chart.innerHTML = '';
+            if (empty) {
+                empty.style.display = 'block';
+                empty.textContent = this.isAuthenticated()
+                    ? 'No charging sessions yet, so there is no monthly cost to chart. Add a session above and the chart will appear here.'
+                    : 'Please log in to see your monthly charging cost chart.';
+            }
+            return;
+        }
+        const totals = {};
+        this.chargingSessions.forEach(session => {
+            const match = /^(\d{4})-(\d{2})/.exec(String(session.date || ''));
+            if (!match) return;
+            const key = `${match[1]}-${match[2]}`;
+            totals[key] = (totals[key] || 0) + (Number(session.cost) || 0);
+        });
+        const months = [];
+        const now = new Date();
+        for (let i = 11; i >= 0; i--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            months.push({ key, label: d.toLocaleDateString('en-US', { month: 'short' }), year: d.getFullYear(), cost: totals[key] || 0 });
+        }
+        const max = Math.max(...months.map(m => m.cost), 0);
+        if (empty) empty.style.display = max > 0 ? 'none' : 'block';
+        chart.innerHTML = months.map(m => {
+            const height = max > 0 ? Math.max(2, Math.round((m.cost / max) * 100)) : 2;
+            const value = m.cost > 0 ? `₹${Math.round(m.cost).toLocaleString('en-IN')}` : '';
+            return `<div class="chart-col" title="${m.label} ${m.year}: ₹${m.cost.toFixed(2)}">
+                <div class="chart-value">${value}</div>
+                <div class="chart-bar-wrap"><div class="chart-bar" style="height:${height}%"></div></div>
+                <div class="chart-label">${m.label}<br>${String(m.year).slice(2)}</div>
+            </div>`;
+        }).join('');
+    }
+
+    renderPetrolComparison() {
+        const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        if (!this.isAuthenticated()) {
+            setText('petrol-distance', '0 km');
+            setText('petrol-cost', '₹0.00');
+            setText('petrol-ev-cost', '₹0.00');
+            setText('petrol-savings', '₹0.00');
+            setText('petrol-note', 'Please log in to see your petrol vs EV savings estimate.');
+            return;
+        }
+        const settings = this.getFeatureSettings();
+        const petrolPrice = Number(settings.petrolPrice) > 0 ? Number(settings.petrolPrice) : 0;
+        const petrolMileage = Number(settings.petrolMileage) > 0 ? Number(settings.petrolMileage) : 0;
+        const evEfficiency = Number(settings.evEfficiency) > 0 ? Number(settings.evEfficiency) : 0;
+        const totalEnergy = this.chargingSessions.reduce((sum, s) => sum + (Number(s.energyAdded) || 0), 0);
+        const evCost = this.chargingSessions.reduce((sum, s) => sum + (Number(s.cost) || 0), 0);
+        const distance = totalEnergy * evEfficiency;
+        const petrolLitres = petrolMileage > 0 ? distance / petrolMileage : 0;
+        const petrolCost = petrolLitres * petrolPrice;
+        const savings = petrolCost - evCost;
+        setText('petrol-distance', `${Math.round(distance).toLocaleString('en-IN')} km`);
+        setText('petrol-cost', `₹${petrolCost.toFixed(2)}`);
+        setText('petrol-ev-cost', `₹${evCost.toFixed(2)}`);
+        setText('petrol-savings', `${savings < 0 ? '-' : ''}₹${Math.abs(savings).toFixed(2)}`);
+        if (totalEnergy <= 0) {
+            setText('petrol-note', 'Add charging sessions with energy (kWh) to estimate how much you save versus petrol.');
+        } else if (petrolPrice <= 0 || petrolMileage <= 0 || evEfficiency <= 0) {
+            setText('petrol-note', 'Enter petrol price, petrol mileage and EV efficiency above zero to calculate the estimate.');
+        } else {
+            const evPerKm = distance > 0 ? evCost / distance : 0;
+            const petrolPerKm = petrolMileage > 0 ? petrolPrice / petrolMileage : 0;
+            setText('petrol-note', `Based on ${totalEnergy.toFixed(2)} kWh charged: about ₹${evPerKm.toFixed(2)}/km on EV vs ₹${petrolPerKm.toFixed(2)}/km on petrol (${petrolLitres.toFixed(1)} litres). Actual savings depend on your real distance and driving.`);
+        }
+    }
+
+    renderReminder() {
+        const banner = document.getElementById('reminder-banner');
+        const status = document.getElementById('reminder-status');
+        if (!banner || !status) return;
+        if (!this.isAuthenticated()) {
+            banner.style.display = 'none';
+            status.textContent = 'Please log in to use charging reminders.';
+            return;
+        }
+        const settings = this.getFeatureSettings();
+        if (!settings.reminderEnabled) {
+            banner.style.display = 'none';
+            status.textContent = 'Charging reminder is off.';
+            return;
+        }
+        const reminderDays = Number(settings.reminderDays) > 0 ? Number(settings.reminderDays) : 3;
+        const threshold = Number(settings.batteryThreshold) >= 0 ? Number(settings.batteryThreshold) : 20;
+        const reasons = [];
+        let lastChargeText = 'No charging session recorded yet.';
+        const dated = this.chargingSessions
+            .map(s => ({ session: s, time: new Date(`${s.date}T00:00:00`).getTime() }))
+            .filter(x => !isNaN(x.time))
+            .sort((a, b) => b.time - a.time);
+        if (dated.length > 0) {
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            const daysSince = Math.floor((today.getTime() - dated[0].time) / 86400000);
+            lastChargeText = daysSince <= 0
+                ? 'Last charge: today.'
+                : `Last charge: ${daysSince} day${daysSince === 1 ? '' : 's'} ago (${this.formatDate(dated[0].session.date)}).`;
+            if (daysSince >= reminderDays) {
+                reasons.push(`It has been ${daysSince} days since your last charge (reminder set for ${reminderDays} days).`);
+            }
+        }
+        const currentBattery = parseFloat(settings.currentBattery);
+        if (!isNaN(currentBattery) && currentBattery <= threshold) {
+            reasons.push(`Battery is at ${currentBattery}%, at or below your ${threshold}% threshold.`);
+        }
+        if (reasons.length > 0) {
+            banner.style.display = 'block';
+            banner.innerHTML = `<i class="fas fa-bell"></i> <strong>Time to charge?</strong> ${reasons.join(' ')}`;
+            const todayKey = new Date().toISOString().split('T')[0];
+            if ('Notification' in window && Notification.permission === 'granted' && settings.lastNotifiedDate !== todayKey) {
+                try {
+                    new Notification('EV Charging Reminder', { body: reasons.join(' ') });
+                    this.saveFeatureSettings({ lastNotifiedDate: todayKey });
+                } catch (error) { /* in-app banner already shown */ }
+            }
+        } else {
+            banner.style.display = 'none';
+        }
+        const notifyState = ('Notification' in window) ? ` Browser notifications: ${Notification.permission}.` : ' Browser notifications are not supported here.';
+        status.textContent = `${lastChargeText} Reminder after ${reminderDays} days without charging, or at/below ${threshold}% battery (if you enter current battery).${notifyState}`;
+    }
+
 
     getStorageKey() {
         const username = (this.currentUser || 'guest');
