@@ -39,16 +39,15 @@ class EVChargingTracker {
             this.calculateEnergyAddedFromBattery();
         });
 
-        // Auto-calc energy and cost from meter readings
-        ['meter-start','meter-end','tariff'].forEach(id => {
+        ['date','location'].forEach(id => {
             const el = document.getElementById(id);
-            if (el) el.addEventListener('input', () => this.calculateFromMeter());
+            if (el) el.addEventListener('change', () => this.updateSessionPreview());
         });
 
         // Auto-calc duration from start/end time
         ['start-time','end-time'].forEach(id => {
             const el = document.getElementById(id);
-            if (el) el.addEventListener('change', () => this.calculateDuration());
+            if (el) el.addEventListener('change', () => this.updateSessionPreview());
         });
 
         // Import data (CSV/XLSX)
@@ -92,62 +91,51 @@ class EVChargingTracker {
         const today = new Date();
         const dateString = today.toISOString().split('T')[0];
         const startTime = today.toTimeString().split(' ')[0].substring(0, 5);
-        const endDate = new Date(today.getTime() + 60 * 60000); // +60 minutes
-        const endTime = endDate.toTimeString().split(' ')[0].substring(0, 5);
 
         document.getElementById('date').value = dateString;
         const st = document.getElementById('start-time');
         const et = document.getElementById('end-time');
         if (st) st.value = startTime;
-        if (et) et.value = endTime;
-        this.calculateDuration();
+        if (et) et.value = '';
+        this.updateSessionPreview();
     }
 
-    calculateEnergyAddedFromBattery() {
-        const startBattery = parseFloat(document.getElementById('start-battery').value) || 0;
-        const endBattery = parseFloat(document.getElementById('end-battery').value) || 0;
-        if (endBattery > startBattery) {
-            const batteryCapacity = 75; // kWh, can be customized
-            const energyAdded = ((endBattery - startBattery) / 100) * batteryCapacity;
-            const energyEl = document.getElementById('energy-added');
-            if (energyEl && !energyEl.readOnly) {
-                energyEl.value = energyAdded.toFixed(2);
-            } else if (energyEl) {
-                // If readonly (meter-based), only fill if meters are empty
-                const ms = parseFloat(document.getElementById('meter-start').value);
-                const me = parseFloat(document.getElementById('meter-end').value);
-                if (!ms && !me) energyEl.value = energyAdded.toFixed(2);
-            }
+    calculateEnergyAddedFromBattery() { this.updateSessionPreview(); }
+    calculateFromMeter() { this.updateSessionPreview(); }
+    calculateDuration() { this.updateSessionPreview(); }
+
+    tariffForLocation(location) {
+        const settings = this.getFeatureSettings();
+        const value = String(location || 'Home').toLowerCase() === 'outside' ? Number(settings.outsideTariff) : Number(settings.homeTariff);
+        return value > 0 ? value : 15;
+    }
+
+    computeSessionValues({ date, startTime, endTime, startBattery, endBattery, location }) {
+        const settings = this.getFeatureSettings();
+        const capacity = Number(settings.batteryKwh) > 0 ? Number(settings.batteryKwh) : 45;
+        const tariff = this.tariffForLocation(location);
+        const hasEnd = endTime && !isNaN(endBattery);
+        const increase = hasEnd ? +(endBattery - startBattery).toFixed(2) : 0;
+        const energyAdded = increase > 0 ? +((increase / 100) * capacity).toFixed(2) : 0;
+        const cost = +(energyAdded * tariff).toFixed(2);
+        const duration = (startTime && endTime) ? this.getDurationMinutes(date, startTime, endTime) : 0;
+        return { increase, energyAdded, cost, duration, durationHours: +(duration / 60).toFixed(2),
+                 costPerPercent: increase > 0 ? +(cost / increase).toFixed(2) : 0, tariff };
+    }
+
+    updateSessionPreview() {
+        const el = document.getElementById('session-preview');
+        if (!el) return;
+        const v = (id) => document.getElementById(id)?.value;
+        const startBattery = parseFloat(v('start-battery'));
+        const endBattery = parseFloat(v('end-battery'));
+        if (isNaN(startBattery) || isNaN(endBattery) || !v('end-time')) {
+            el.textContent = 'Units, cost and duration are calculated automatically. Leave end time and end battery blank if still charging, then use Finish later.';
+            return;
         }
-    }
-
-    calculateFromMeter() {
-        const ms = parseFloat(document.getElementById('meter-start').value);
-        const me = parseFloat(document.getElementById('meter-end').value);
-        const tariff = parseFloat(document.getElementById('tariff').value) || 0;
-        const energyEl = document.getElementById('energy-added');
-        const costEl = document.getElementById('cost');
-        if (!isNaN(ms) && !isNaN(me) && me >= ms) {
-            const energy = +(me - ms).toFixed(2);
-            energyEl.value = energy.toString();
-            const cost = +(energy * tariff).toFixed(2);
-            costEl.value = cost.toString();
-        } else {
-            // Clear if invalid
-            energyEl.value = '';
-            costEl.value = '';
-        }
-    }
-
-    calculateDuration() {
-        const st = document.getElementById('start-time').value;
-        const et = document.getElementById('end-time').value;
-        const durationEl = document.getElementById('duration');
-        if (!st || !et) return;
-        // Build Date objects using the selected date to handle day wrap if needed
-        const date = document.getElementById('date').value || new Date().toISOString().split('T')[0];
-        const minutes = this.getDurationMinutes(date, st, et);
-        if (minutes >= 0 && durationEl) durationEl.value = minutes;
+        if (endBattery <= startBattery) { el.textContent = 'End battery % must be higher than start battery %.'; return; }
+        const r = this.computeSessionValues({ date: v('date'), startTime: v('start-time'), endTime: v('end-time'), startBattery, endBattery, location: v('location') });
+        el.textContent = `Battery increase ${r.increase}% · Units ${r.energyAdded.toFixed(2)} kWh · Cost ₹${r.cost.toFixed(2)} · Duration ${r.durationHours.toFixed(2)} hours · Cost per % ₹${r.costPerPercent.toFixed(2)}`;
     }
 
     getDurationMinutes(date, startTime, endTime) {
@@ -159,49 +147,35 @@ class EVChargingTracker {
     }
 
     addChargingSession() {
-        if (!this.isAuthenticated()) {
-            this.showMessage('Please log in to add charging sessions.', 'error');
-            return;
-        }
+        if (!this.isAuthenticated()) { this.showMessage('Please log in to add charging sessions.', 'error'); return; }
         const formData = new FormData(document.getElementById('charging-form'));
         const date = formData.get('date');
         const startTime = formData.get('start-time');
-        const endTime = formData.get('end-time');
-        const computedDuration = (startTime && endTime) ? this.getDurationMinutes(date, startTime, endTime) : (parseInt(formData.get('duration')) || 0);
+        const endTime = formData.get('end-time') || '';
+        const location = formData.get('location') || 'Home';
+        const startBattery = parseFloat(formData.get('start-battery'));
+        const endRaw = formData.get('end-battery');
+        const endBattery = endRaw === '' || endRaw === null ? NaN : parseFloat(endRaw);
+        if ((endTime && isNaN(endBattery)) || (!endTime && !isNaN(endBattery))) {
+            this.showMessage('Add both end time and end battery %, or leave both blank if still charging.', 'error'); return;
+        }
+        if (!isNaN(endBattery) && endBattery <= startBattery) {
+            this.showMessage('End battery percentage must be higher than start battery percentage!', 'error'); return;
+        }
+        const settings = this.getFeatureSettings();
+        const r = this.computeSessionValues({ date, startTime, endTime, startBattery, endBattery, location });
         const session = {
-            id: Date.now(),
-            date: date,
-            startTime: startTime,
-            endTime: endTime,
-            location: formData.get('location'),
-            chargerType: formData.get('charger-type'),
-            startBattery: parseFloat(formData.get('start-battery')),
-            endBattery: parseFloat(formData.get('end-battery')),
-            meterStart: parseFloat(formData.get('meter-start')),
-            meterEnd: parseFloat(formData.get('meter-end')),
-            tariff: parseFloat(formData.get('tariff')) || 0,
-            energyAdded: parseFloat(formData.get('energy-added')) || 0,
-            cost: parseFloat(formData.get('cost')) || 0,
-            duration: computedDuration,
-            durationHours: +(computedDuration / 60).toFixed(2),
-            notes: formData.get('notes') || ''
+            id: Date.now(), date, startTime, endTime, location,
+            chargerType: settings.chargerKw ? `${settings.chargerKw} kW` : '',
+            startBattery, endBattery,
+            meterStart: settings.meterReading === '' ? NaN : parseFloat(settings.meterReading),
+            meterEnd: NaN, tariff: r.tariff,
+            energyAdded: r.energyAdded, cost: r.cost, costPerPercent: r.costPerPercent,
+            duration: r.duration, durationHours: r.durationHours, notes: ''
         };
-
-        // Validation
-        if (!isNaN(session.startBattery) && !isNaN(session.endBattery) && session.endBattery <= session.startBattery) {
-            this.showMessage('End battery percentage must be higher than start battery percentage!', 'error');
-            return;
-        }
-        if (!isNaN(session.meterStart) && !isNaN(session.meterEnd) && session.meterEnd < session.meterStart) {
-            this.showMessage('End meter reading must be greater than or equal to initial meter reading!', 'error');
-            return;
-        }
-
         this.chargingSessions.unshift(session);
-        this.saveData();
-        this.updateDisplay();
-        this.resetForm();
-        this.showMessage('Charging session added successfully!', 'success');
+        this.saveData(); this.updateDisplay(); this.resetForm();
+        this.showMessage(endTime ? 'Charging session added successfully!' : 'Charging started. Use Finish when charging is complete.', 'success');
     }
 
     deleteSession(id) {
@@ -222,10 +196,15 @@ class EVChargingTracker {
         if (!endTime) return;
         const endBattery = prompt('End battery %', '');
         if (endBattery === null || endBattery === '') return;
+        const endBatteryNum = parseFloat(endBattery);
+        if (isNaN(endBatteryNum) || endBatteryNum <= Number(session.startBattery)) {
+            this.showMessage('End battery percentage must be higher than start battery percentage!', 'error'); return;
+        }
         session.endTime = endTime;
-        session.endBattery = parseFloat(endBattery);
-        session.duration = this.getDurationMinutes(session.date, session.startTime, endTime);
-        session.durationHours = +(session.duration / 60).toFixed(2);
+        session.endBattery = endBatteryNum;
+        const r = this.computeSessionValues({ date: session.date, startTime: session.startTime, endTime, startBattery: Number(session.startBattery), endBattery: endBatteryNum, location: session.location });
+        session.energyAdded = r.energyAdded; session.cost = r.cost; session.costPerPercent = r.costPerPercent;
+        session.tariff = r.tariff; session.duration = r.duration; session.durationHours = r.durationHours;
         this.saveData();
         this.updateDisplay();
         this.showMessage('Charging session finished!', 'success');
@@ -312,7 +291,6 @@ class EVChargingTracker {
                 <td>${session.startTime || ''}</td>
                 <td>${session.endTime || 'Charging…'}</td>
                 <td>${session.location}</td>
-                <td>${session.chargerType}</td>
                 <td>${session.startBattery}% → ${isNaN(endB) ? '…' : session.endBattery + '%'}</td>
                 <td>${deltaB}%</td>
                 <td>${(session.energyAdded || 0).toFixed(2)} kWh</td>
@@ -320,6 +298,7 @@ class EVChargingTracker {
                 <td>${session.duration} min</td>
                 <td>${hours.toFixed(2)} h</td>
                 <td>${avgKw.toFixed(2)}</td>
+                <td>${deltaB > 0 ? '₹' + ((session.costPerPercent ?? ((session.cost || 0) / deltaB)) || 0).toFixed(2) : '—'}</td>
                 <td>
                     ${session.endTime ? '' : `<button class="finish-btn" onclick="tracker.finishSession(${session.id})" title="Finish session">Finish</button>`}
                     <button class="delete-btn" onclick="tracker.deleteSession(${session.id})" title="Delete session">
@@ -352,7 +331,7 @@ class EVChargingTracker {
                 el.disabled = !authed;
             });
         }
-        const idsToToggle = ['import-btn', 'template-btn', 'export-btn', 'clear-data-btn', 'petrol-price', 'petrol-mileage', 'ev-efficiency', 'reminder-enabled', 'reminder-days', 'reminder-battery-threshold', 'reminder-current-battery', 'reminder-notify-btn'];
+        const idsToToggle = ['import-btn', 'template-btn', 'export-btn', 'clear-data-btn', 'petrol-price', 'petrol-mileage', 'ev-efficiency', 'reminder-enabled', 'reminder-days', 'reminder-battery-threshold', 'reminder-current-battery', 'reminder-notify-btn', 'setting-battery-kwh', 'setting-home-tariff', 'setting-outside-tariff', 'setting-charger-kw', 'setting-meter-reading'];
         idsToToggle.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.disabled = !authed;
@@ -661,7 +640,7 @@ class EVChargingTracker {
         const defaults = {
             petrolPrice: 102, petrolMileage: 15, evEfficiency: 6,
             reminderEnabled: true, reminderDays: 3, batteryThreshold: 20,
-            currentBattery: '', lastNotifiedDate: ''
+            currentBattery: '', lastNotifiedDate: '', batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: ''
         };
         try {
             const raw = localStorage.getItem(`evFeatureSettings:${this.currentUser || 'guest'}`);
@@ -692,6 +671,11 @@ class EVChargingTracker {
         setVal('reminder-days', settings.reminderDays);
         setVal('reminder-battery-threshold', settings.batteryThreshold);
         setVal('reminder-current-battery', settings.currentBattery);
+        setVal('setting-battery-kwh', settings.batteryKwh);
+        setVal('setting-home-tariff', settings.homeTariff);
+        setVal('setting-outside-tariff', settings.outsideTariff);
+        setVal('setting-charger-kw', settings.chargerKw);
+        setVal('setting-meter-reading', settings.meterReading);
 
         // Bind once only: a new tracker is created on user switch, so handlers
         // delegate to the current global tracker instead of capturing `this`.
@@ -709,6 +693,11 @@ class EVChargingTracker {
         bindOnce('reminder-days', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ reminderDays: num('reminder-days') }); tracker.renderReminder(); } });
         bindOnce('reminder-battery-threshold', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ batteryThreshold: num('reminder-battery-threshold') }); tracker.renderReminder(); } });
         bindOnce('reminder-current-battery', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ currentBattery: document.getElementById('reminder-current-battery').value }); tracker.renderReminder(); } });
+        bindOnce('setting-battery-kwh', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ batteryKwh: num('setting-battery-kwh') }); tracker.updateSessionPreview(); } });
+        bindOnce('setting-home-tariff', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ homeTariff: num('setting-home-tariff') }); tracker.updateSessionPreview(); } });
+        bindOnce('setting-outside-tariff', 'input', () => { if (tracker) { tracker.saveFeatureSettings({ outsideTariff: num('setting-outside-tariff') }); tracker.updateSessionPreview(); } });
+        bindOnce('setting-charger-kw', 'input', () => { if (tracker) tracker.saveFeatureSettings({ chargerKw: num('setting-charger-kw') }); });
+        bindOnce('setting-meter-reading', 'input', () => { if (tracker) tracker.saveFeatureSettings({ meterReading: document.getElementById('setting-meter-reading').value }); });
         bindOnce('reminder-notify-btn', 'click', async () => {
             if (!tracker) return;
             if (!('Notification' in window)) {

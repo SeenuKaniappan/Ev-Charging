@@ -4,14 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EV Charging Tracker</title>
-    <link rel="stylesheet" href="styles.css?v=4">
+    <link rel="stylesheet" href="styles.css?v=5">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#667eea">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <!-- Optional: supply apple-touch-icon if icons are added under /icons/ -->
-    <!-- <link rel="apple-touch-icon" href="/icons/icon-192.png"> -->
+    <link rel="apple-touch-icon" href="icons/icon.svg">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="EV Charge">
     <!-- SheetJS for Excel (XLSX) import support -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -54,17 +56,9 @@
                         
                         <div class="form-group">
                             <label for="location">Location</label>
-                            <input type="text" id="location" name="location" placeholder="e.g., Home, Tesla Supercharger" required>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="charger-type">Charger Type</label>
-                            <select id="charger-type" name="charger-type" required>
-                                <option value="">Select charger power</option>
-                                <option value="3.2 kW">3.2 kW</option>
-                                <option value="7.2 kW">7.2 kW</option>
-                                <option value="22 kW">22 kW</option>
-                                <option value="60 kW">60 kW</option>
+                            <select id="location" name="location" required>
+                                <option value="Home">Home</option>
+                                <option value="Outside">Outside</option>
                             </select>
                         </div>
                         
@@ -74,50 +68,29 @@
                         </div>
                         
                         <div class="form-group">
-                            <label for="end-battery">End Battery %</label>
+                            <label for="end-battery">End Battery % (add later if still charging)</label>
                             <input type="number" id="end-battery" name="end-battery" min="0" max="100" placeholder="e.g., 80 (add later)">
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="meter-start">Initial Meter (kWh)</label>
-                            <input type="number" id="meter-start" name="meter-start" step="0.01" placeholder="e.g., 1250.00">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="meter-end">End Meter (kWh)</label>
-                            <input type="number" id="meter-end" name="meter-end" step="0.01" placeholder="e.g., 1262.35">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="tariff">Tariff (₹/kWh)</label>
-                            <input type="number" id="tariff" name="tariff" step="0.01" placeholder="e.g., 8.00" value="8.00">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="energy-added">Energy Added (kWh)</label>
-                            <input type="number" id="energy-added" name="energy-added" step="0.01" placeholder="Auto-calculated" readonly>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="cost">Cost (₹)</label>
-                            <input type="number" id="cost" name="cost" step="0.01" placeholder="Auto-calculated" readonly>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="duration">Duration (minutes)</label>
-                            <input type="number" id="duration" name="duration" placeholder="e.g., 60">
-                        </div>
-                        
-                        <div class="form-group full-width">
-                            <label for="notes">Notes</label>
-                            <textarea id="notes" name="notes" placeholder="Any additional notes about this charging session..."></textarea>
                         </div>
                     </div>
                     
+                    <p id="session-preview" class="small-note" role="status">Units, cost and duration are calculated automatically.</p>
                     <button type="submit" class="btn-primary">
                         <i class="fas fa-save"></i> Save Charging Session
                     </button>
                 </form>
+            </section>
+
+            <!-- One-time Settings -->
+            <section class="insights-section">
+                <h2><i class="fas fa-gear"></i> Settings</h2>
+                <p class="small-note">Set these once. Daily entry needs only date, start/end time, start/end battery % and location.</p>
+                <div class="form-grid insights-grid">
+                    <div class="form-group"><label for="setting-battery-kwh">Battery capacity (kWh)</label><input type="number" id="setting-battery-kwh" min="1" step="0.1" value="45"></div>
+                    <div class="form-group"><label for="setting-home-tariff">Home tariff (₹/unit)</label><input type="number" id="setting-home-tariff" min="0" step="0.01" value="15"></div>
+                    <div class="form-group"><label for="setting-outside-tariff">Outside tariff (₹/unit)</label><input type="number" id="setting-outside-tariff" min="0" step="0.01" value="15"></div>
+                    <div class="form-group"><label for="setting-charger-kw">Charger power (kW)</label><input type="number" id="setting-charger-kw" min="0" step="0.1" value="3.3"></div>
+                    <div class="form-group"><label for="setting-meter-reading">Meter reading (kWh, optional)</label><input type="number" id="setting-meter-reading" min="0" step="0.01" placeholder="Optional"></div>
+                </div>
             </section>
 
             <!-- Statistics Section -->
@@ -259,7 +232,6 @@
                                 <th>Start Time</th>
                                 <th>End Time</th>
                                 <th>Location</th>
-                                <th>Charger Type</th>
                                 <th>Battery %</th>
                                 <th>Battery Δ%</th>
                                 <th>Energy (kWh)</th>
@@ -267,6 +239,7 @@
                                 <th>Duration</th>
                                 <th>Duration (hours)</th>
                                 <th>Avg kW</th>
+                                <th>Cost per % (₹)</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -310,6 +283,7 @@
                         <label for="login-password">Password</label>
                         <input type="password" id="login-password" name="password" required>
                     </div>
+                    <p id="session-preview" class="small-note" role="status">Units, cost and duration are calculated automatically.</p>
                     <button type="submit" class="btn-primary"><i class="fas fa-right-to-bracket"></i> Login</button>
                 </form>
 
@@ -331,6 +305,7 @@
                         <label for="reg-confirm">Confirm Password</label>
                         <input type="password" id="reg-confirm" name="confirm" minlength="6" required>
                     </div>
+                    <p id="session-preview" class="small-note" role="status">Units, cost and duration are calculated automatically.</p>
                     <button type="submit" class="btn-primary"><i class="fas fa-user-plus"></i> Create Account</button>
                 </form>
 
@@ -360,6 +335,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=4"></script>
+    <script src="script.js?v=5"></script>
 </body>
 </html>

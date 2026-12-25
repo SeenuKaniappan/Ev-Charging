@@ -1,23 +1,18 @@
 // Service Worker for EV Charging Tracker
 // Provides offline functionality and caching
 
-const CACHE_NAME = 'ev-charging-tracker-v3';
+const CACHE_NAME = 'ev-charging-tracker-v5';
 const coreAssets = [
-    '/',
-    '/index.html',
-    '/styles.css',
-    '/script.js',
-    '/manifest.webmanifest',
-    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css'
+    './',
+    'index.html',
+    'styles.css?v=5',
+    'script.js?v=5',
+    'manifest.webmanifest',
+    'icons/icon.svg'
 ];
 
 // Icons are optional; cache them if present
-const optionalAssets = [
-    '/icons/icon-192.png',
-    '/icons/icon-512.png',
-    '/icons/maskable-192.png',
-    '/icons/maskable-512.png'
-];
+const optionalAssets = [];
 
 // Install event - cache resources
 self.addEventListener('install', (event) => {
@@ -50,11 +45,11 @@ self.addEventListener('fetch', (event) => {
                 const networkResp = await fetch(req);
                 // Update cache in background
                 const cache = await caches.open(CACHE_NAME);
-                cache.put('/', networkResp.clone());
-                cache.put('/index.html', networkResp.clone());
+                cache.put('./', networkResp.clone());
+                cache.put('index.html', networkResp.clone());
                 return networkResp;
             } catch (e) {
-                const cached = await caches.match('/index.html');
+                const cached = await caches.match('index.html');
                 return cached || new Response('Offline', { status: 503, statusText: 'Offline' });
             }
         })());
