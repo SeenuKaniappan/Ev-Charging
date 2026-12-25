@@ -1,0 +1,1 @@
+{"background_color":"#eef6f2","description":"Track EV charging sessions with simple entry and automatic cost calculation.","display":"standalone","icons":[{"purpose":"any","sizes":"any","src":"icon.svg","type":"image/svg+xml"}],"name":"EV Charging Log","orientation":"portrait","scope":".","short_name":"EV Charging Log","start_url":".","theme_color":"#0b7a55"}

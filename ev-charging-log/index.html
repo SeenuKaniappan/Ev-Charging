@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EV Charging Log</title>
+<meta name="description" content="Track EV charging sessions with simple entry and automatic cost calculation.">
+<meta name="theme-color" content="#0b7a55">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="EV Charging Log">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-icon" aria-hidden="true">⚡</div>
+  <h1>EV Charging Log</h1>
+  <p>Simple charging entry. Units and cost calculate automatically.</p>
+</header>
+
+<main>
+  <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
+
+  <section class="card">
+    <h2 id="formTitle">Add Charging Session</h2>
+    <form id="sessionForm">
+      <label>Date
+        <input type="date" id="date" required>
+      </label>
+      <div class="grid2">
+        <label>Start time
+          <input type="time" id="startTime" required>
+        </label>
+        <label>End time <span class="hint">(add later if still charging)</span>
+          <input type="time" id="endTime">
+        </label>
+      </div>
+      <div class="grid2">
+        <label>Start battery %
+          <input type="number" id="startSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="20">
+        </label>
+        <label>End battery % <span class="hint">(add later if still charging)</span>
+          <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
+        </label>
+      </div>
+      <label>Location
+        <select id="location">
+          <option value="home">Home</option>
+          <option value="outside">Outside</option>
+        </select>
+      </label>
+      <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
+      <div class="actions">
+        <button type="submit" id="saveBtn" class="primary">Save Session</button>
+        <button type="button" id="cancelEditBtn" class="secondary hidden">Cancel Edit</button>
+      </div>
+      <p id="formMessage" class="message" role="status"></p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>Monthly Summary</h2>
+      <div class="month-nav">
+        <button type="button" id="prevMonth" aria-label="Previous month">‹</button>
+        <strong id="monthLabel"></strong>
+        <button type="button" id="nextMonth" aria-label="Next month">›</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div><span>Total cost</span><strong id="statCost">₹0</strong></div>
+      <div><span>Total units</span><strong id="statUnits">0 kWh</strong></div>
+      <div><span>Sessions</span><strong id="statSessions">0</strong></div>
+      <div><span>Home / Outside</span><strong id="statSplit">₹0 / ₹0</strong></div>
+    </div>
+    <h3>Last 6 months</h3>
+    <ul id="lastSix" class="simple-list"></ul>
+  </section>
+
+  <section class="card">
+    <h2>History</h2>
+    <div id="history"></div>
+  </section>
+
+  <section class="card">
+    <h2>Settings</h2>
+    <p class="hint">Set these once. Changing tariff does not change the cost of sessions already saved.</p>
+    <form id="settingsForm">
+      <div class="grid2">
+        <label>Battery capacity (kWh)
+          <input type="number" id="batteryKwh" min="1" step="0.1" inputmode="decimal" required>
+        </label>
+        <label>Charger power (kW)
+          <input type="number" id="chargerKw" min="0" step="0.1" inputmode="decimal" required>
+        </label>
+      </div>
+      <div class="grid2">
+        <label>Home tariff (₹/unit)
+          <input type="number" id="homeTariff" min="0" step="0.01" inputmode="decimal" required>
+        </label>
+        <label>Outside tariff (₹/unit)
+          <input type="number" id="outsideTariff" min="0" step="0.01" inputmode="decimal" required>
+        </label>
+      </div>
+      <label>Meter reading (kWh, optional)
+        <input type="number" id="meterReading" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
+      </label>
+      <button type="submit" class="primary">Save Settings</button>
+      <p id="settingsMessage" class="message" role="status"></p>
+    </form>
+  </section>
+
+  <section class="card install">
+    <h2>Add shortcut on your mobile</h2>
+    <p><strong>iPhone:</strong> Open this page in Safari → Share button → <strong>Add to Home Screen</strong> → Add.</p>
+    <p><strong>Android:</strong> Open in Chrome → menu (⋮) → <strong>Add to Home screen</strong> / Install app.</p>
+    <p class="hint">Your entries are stored on this phone in the browser. No login needed.</p>
+  </section>
+</main>
+
+<script src="script.js"></script>
+</body>
+</html>
