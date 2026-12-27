@@ -3,22 +3,45 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tata Nexon EV 45 KW Charging logs</title>
+<title>EV Charging Log</title>
 <meta name="description" content="Track EV charging sessions with simple entry and automatic cost calculation.">
 <meta name="theme-color" content="#0b7a55">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Tata Nexon EV 45 KW Charging logs">
+<meta name="apple-mobile-web-app-title" content="EV Charging Log">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<section id="firstRun" class="first-run hidden" aria-live="polite">
+  <div class="first-run-card">
+    <div class="hero-icon" aria-hidden="true">⚡</div>
+    <h1>Select your car</h1>
+    <p class="hint">Choose your EV model first. Battery capacity will fill automatically. You can change it later in Settings.</p>
+    <label>Search car model
+      <input type="search" id="firstCarSearch" placeholder="Type to search, e.g. Nexon, Tesla, BYD" autocomplete="off">
+    </label>
+    <label>Car model
+      <select id="firstCarModel"></select>
+    </label>
+    <label id="firstCustomWrap" class="hidden">Your car name
+      <input type="text" id="firstCustomCarName" placeholder="e.g. My EV car" autocomplete="off">
+    </label>
+    <label>Battery capacity (kWh)
+      <input type="number" id="firstBatteryKwh" min="1" step="0.1" inputmode="decimal" placeholder="45">
+    </label>
+    <button type="button" id="firstContinueBtn" class="primary first-continue">Continue</button>
+    <p id="firstMessage" class="message" role="status"></p>
+  </div>
+</section>
+
 <header class="hero">
   <div class="hero-icon" aria-hidden="true">⚡</div>
-  <h1>Tata Nexon EV 45 KW Charging logs</h1>
+  <h1>EV Charging Log</h1>
+  <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
   <p>Simple charging entry. Units and cost calculate automatically.</p>
 </header>
 
@@ -53,6 +76,57 @@
           <option value="outside">Outside</option>
         </select>
       </label>
+      <button type="button" id="scanBtn" class="scan-btn">
+        <span>📷 Scan receipt or screenshot</span>
+        <span class="premium-badge">Premium</span>
+      </button>
+      <p class="hint scan-hint">Fills units, cost and provider from a charging bill photo. Check the values before saving. Needs internet.</p>
+      <input type="file" id="scanFile" accept="image/*" class="hidden" aria-label="Choose receipt photo">
+      <p id="scanMessage" class="message" role="status"></p>
+      <details id="moreDetails" class="more-details">
+        <summary>More details (optional)</summary>
+        <div class="more-body">
+          <label>Provider
+            <select id="provider"></select>
+          </label>
+          <label id="providerOtherWrap" class="hidden">Provider name
+            <input type="text" id="providerOther" placeholder="Type provider name" autocomplete="off">
+          </label>
+          <div class="field-label">Charging type</div>
+          <div class="segmented" role="group" aria-label="Charging type">
+            <button type="button" data-charge-type="AC">AC</button>
+            <button type="button" data-charge-type="DC">DC</button>
+            <button type="button" data-charge-type="unsure">Not sure</button>
+          </div>
+          <label class="toggle-row">
+            <span>Charged to full (100%)</span>
+            <input type="checkbox" id="chargedToFull" class="toggle">
+          </label>
+          <div class="grid2">
+            <label>Odometer (km, optional)
+              <input type="number" id="odometerKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 19564">
+            </label>
+            <label>Location name (optional)
+              <input type="text" id="locationName" placeholder="Type custom location, e.g. Office" autocomplete="off">
+            </label>
+          </div>
+          <div id="savedLocations" class="chips" aria-label="Saved locations"></div>
+          <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
+          <p id="mapMessage" class="message" role="status"></p>
+          <div class="grid2">
+            <label>Actual units (kWh, optional)
+              <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
+            </label>
+            <label>Total cost paid (₹, optional)
+              <input type="number" id="totalCostOverride" min="0" step="0.01" inputmode="decimal" placeholder="Actual amount paid">
+            </label>
+          </div>
+          <p class="hint">Leave units / total cost blank to calculate automatically from battery % and tariff.</p>
+          <label>Note (optional)
+            <input type="text" id="note" placeholder="e.g. Chennai trip" autocomplete="off">
+          </label>
+        </div>
+      </details>
       <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
       <div class="actions">
         <button type="submit" id="saveBtn" class="primary">Save Session</button>
@@ -76,6 +150,8 @@
       <div><span>Total units</span><strong id="statUnits">0 kWh</strong></div>
       <div><span>Sessions</span><strong id="statSessions">0</strong></div>
       <div><span>Home / Outside</span><strong id="statSplit">₹0 / ₹0</strong></div>
+      <div><span>Total km (odometer)</span><strong id="statKm">—</strong></div>
+      <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
     </div>
     <h3>Last 6 months</h3>
     <ul id="lastSix" class="simple-list"></ul>
@@ -90,6 +166,16 @@
     <h2>Settings</h2>
     <p class="hint">Set these once. Changing tariff does not change the cost of sessions already saved.</p>
     <form id="settingsForm">
+      <label>Search car model
+        <input type="search" id="carSearch" placeholder="Type to search, e.g. Nexon, Tesla, BYD" autocomplete="off">
+      </label>
+      <label>Car model
+        <select id="carModel"></select>
+      </label>
+      <label id="customCarWrap" class="hidden">Your car name
+        <input type="text" id="customCarName" placeholder="e.g. My EV car" autocomplete="off">
+      </label>
+      <p class="hint" id="carHint">Selecting a model fills the battery capacity automatically.</p>
       <div class="grid2">
         <label>Battery capacity (kWh)
           <input type="number" id="batteryKwh" min="1" step="0.1" inputmode="decimal" required>
@@ -121,6 +207,19 @@
     <p class="hint">Your entries are stored on this phone in the browser. No login needed.</p>
   </section>
 </main>
+
+<section id="mapModal" class="map-modal hidden" aria-live="polite">
+  <div class="map-card">
+    <h2>Select charging place</h2>
+    <p class="hint">Tap on the map or drag the pin to the charging place.</p>
+    <div id="mapBox"></div>
+    <p id="mapPlace" class="message">Finding place name…</p>
+    <div class="actions">
+      <button type="button" id="mapUseBtn" class="primary">Use this place</button>
+      <button type="button" id="mapCancelBtn" class="secondary">Cancel</button>
+    </div>
+  </div>
+</section>
 
 <script src="script.js"></script>
 </body>
