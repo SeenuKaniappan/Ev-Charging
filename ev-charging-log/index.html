@@ -115,21 +115,22 @@
         <input type="date" id="date" required>
       </label>
       <div class="grid2">
-        <label>Start time
+        <label><span class="label-title">Start time</span>
           <input type="time" id="startTime" required>
         </label>
-        <label>End time <span class="hint">(add later if still charging)</span>
+        <label><span class="label-title">End time<span class="label-sub">(optional)</span></span>
           <input type="time" id="endTime">
         </label>
       </div>
       <div class="grid2">
-        <label>Start battery %
+        <label><span class="label-title">Start battery %</span>
           <input type="number" id="startSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="20">
         </label>
-        <label>End battery % <span class="hint">(add later if still charging)</span>
+        <label><span class="label-title">End battery %<span class="label-sub">(optional)</span></span>
           <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
         </label>
       </div>
+      <p class="hint">End time and end battery % are optional — add them later if still charging.</p>
       <div class="field-label">Location</div>
       <div class="chips location-chips" role="group" aria-label="Charging location">
         <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
