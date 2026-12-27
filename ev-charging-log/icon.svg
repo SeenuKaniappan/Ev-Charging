@@ -9,11 +9,11 @@
       <stop offset="0" stop-color="#ffd94d"/>
       <stop offset="1" stop-color="#f59e0b"/>
     </linearGradient>
-    <linearGradient id="car" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset="1" stop-color="#d9efe6"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+    <radialGradient id="glow" cx="0.5" cy="0.4" r="0.55">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
@@ -21,60 +21,78 @@
 
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
   <rect width="512" height="512" rx="112" fill="url(#glow)"/>
-  <circle cx="256" cy="256" r="182" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <circle cx="256" cy="256" r="186" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
   <ellipse cx="150" cy="92" rx="190" ry="80" fill="#ffffff" opacity="0.10" transform="rotate(-18 150 92)"/>
 
-  <g transform="translate(-21 -10) scale(1.08)">
-  <!-- charging cable -->
-  <path d="M366 158 C 398 205, 402 244, 394 290" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round" opacity="0.95"/>
-
-  <!-- plug -->
-  <g transform="translate(362 116) rotate(38)">
-    <rect x="-19" y="-46" width="12" height="30" rx="5" fill="url(#bolt)"/>
-    <rect x="7" y="-46" width="12" height="30" rx="5" fill="url(#bolt)"/>
-    <rect x="-30" y="-20" width="60" height="52" rx="15" fill="#ffffff"/>
-    <rect x="-11" y="30" width="22" height="20" rx="7" fill="#ffffff"/>
-    <circle cx="0" cy="6" r="9" fill="#07805c"/>
-  </g>
-
   <!-- spark dots -->
-  <circle cx="118" cy="128" r="9" fill="url(#bolt)"/>
-  <circle cx="158" cy="96" r="6" fill="#ffffff" opacity="0.85"/>
-  <circle cx="96" cy="176" r="6" fill="#ffffff" opacity="0.7"/>
+  <circle cx="104" cy="132" r="9" fill="url(#bolt)"/>
+  <circle cx="146" cy="98" r="6" fill="#ffffff" opacity="0.85"/>
+  <circle cx="412" cy="118" r="7" fill="url(#bolt)"/>
+  <circle cx="380" cy="88" r="5" fill="#ffffff" opacity="0.8"/>
+
+  <!-- gold lightning bolt, top centre -->
+  <path d="M278 58 L216 168 h36 L232 224 L312 102 h-40 L292 58 Z"
+        fill="url(#bolt)" stroke="#065f46" stroke-width="7" stroke-linejoin="round"/>
 
   <!-- ground shadow -->
-  <ellipse cx="262" cy="398" rx="168" ry="20" fill="#022c20" opacity="0.35"/>
+  <ellipse cx="256" cy="424" rx="178" ry="20" fill="#022c20" opacity="0.35"/>
 
-  <!-- car body -->
-  <path d="M112 348
-           L108 316 C108 296 120 284 142 280
-           L172 274
-           C190 238 218 216 254 214
-           L292 214
-           C324 216 348 240 366 270
-           L396 278 C414 284 422 300 418 324 L414 348
-           L390 348 A42 42 0 0 0 306 348
-           L206 348 A42 42 0 0 0 122 348
-           Z" fill="url(#car)"/>
+  <!-- ===== EV CAR (left / back) ===== -->
+  <g>
+    <path d="M66 336
+             L62 308 C62 290 72 279 92 275
+             L118 270
+             C134 238 158 220 188 218
+             L220 218
+             C248 220 268 240 284 266
+             L310 273 C326 278 333 292 330 314 L327 336
+             L306 336 A34 34 0 0 0 238 336
+             L158 336 A34 34 0 0 0 90 336
+             Z" fill="url(#body)"/>
+    <path d="M134 264 C145 242 162 230 182 229 L188 229 L188 264 Z" fill="#065f46"/>
+    <path d="M198 229 L218 229 C238 231 254 244 266 264 L198 264 Z" fill="#065f46"/>
+    <path d="M308 290 L326 295 C327 302 325 308 320 310 L307 305 Z" fill="url(#bolt)"/>
+    <path d="M66 292 L79 288 L79 304 L66 306 Z" fill="#f87171"/>
+    <circle cx="124" cy="340" r="30" fill="#0f2e25"/>
+    <circle cx="272" cy="340" r="30" fill="#0f2e25"/>
+    <circle cx="124" cy="340" r="13" fill="#ffffff"/>
+    <circle cx="272" cy="340" r="13" fill="#ffffff"/>
+    <circle cx="124" cy="340" r="5" fill="#07805c"/>
+    <circle cx="272" cy="340" r="5" fill="#07805c"/>
+  </g>
 
-  <!-- windows -->
-  <path d="M190 268 C203 243 222 229 246 227 L252 227 L252 268 Z" fill="#065f46"/>
-  <path d="M264 227 L290 227 C313 229 332 245 346 268 L264 268 Z" fill="#065f46"/>
-
-  <!-- lights -->
-  <path d="M398 296 L416 302 C417 310 415 317 410 320 L396 314 Z" fill="url(#bolt)"/>
-  <path d="M112 298 L126 294 L126 312 L112 314 Z" fill="#f87171"/>
-
-  <!-- lightning bolt on door -->
-  <path d="M270 278 L236 320 h21 L246 346 L284 298 h-23 L274 278 Z"
-        fill="url(#bolt)" stroke="#065f46" stroke-width="5" stroke-linejoin="round"/>
-
-  <!-- wheels -->
-  <circle cx="164" cy="352" r="36" fill="#0f2e25"/>
-  <circle cx="348" cy="352" r="36" fill="#0f2e25"/>
-  <circle cx="164" cy="352" r="16" fill="#ffffff"/>
-  <circle cx="348" cy="352" r="16" fill="#ffffff"/>
-  <circle cx="164" cy="352" r="6" fill="#07805c"/>
-  <circle cx="348" cy="352" r="6" fill="#07805c"/>
+  <!-- ===== EV SCOOTER (right / front) ===== -->
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- rear body + seat -->
+    <path d="M292 330 C288 302 306 286 336 284 L392 282 C404 282 410 292 406 304
+             L398 330 C394 348 380 358 360 360 L330 362 C308 362 296 350 292 330 Z"
+          fill="url(#body)" stroke="#065f46" stroke-width="7"/>
+    <!-- seat -->
+    <path d="M306 282 C330 270 372 268 398 276 C406 279 404 290 394 291 L322 293 C308 293 300 288 306 282 Z"
+          fill="#0f2e25"/>
+    <!-- floorboard -->
+    <path d="M344 368 L404 368 C414 368 418 380 410 386 L352 388 C340 388 334 374 344 368 Z"
+          fill="url(#body)" stroke="#065f46" stroke-width="6"/>
+    <!-- front leg shield / apron -->
+    <path d="M404 386 C396 340 398 300 416 266 C424 251 442 250 449 264
+             C458 282 452 330 440 368 L434 386 Z"
+          fill="url(#body)" stroke="#065f46" stroke-width="7"/>
+    <!-- handlebar stem + bar -->
+    <path d="M428 262 L438 232" fill="none" stroke="#ffffff" stroke-width="13"/>
+    <path d="M410 228 L458 222" fill="none" stroke="#ffffff" stroke-width="13"/>
+    <circle cx="410" cy="228" r="9" fill="#0f2e25"/>
+    <circle cx="458" cy="222" r="9" fill="#0f2e25"/>
+    <!-- headlight -->
+    <circle cx="438" cy="282" r="13" fill="url(#bolt)" stroke="#065f46" stroke-width="5"/>
+    <!-- bolt badge on rear body -->
+    <path d="M356 300 L336 330 h13 L342 348 L368 314 h-14 L360 300 Z"
+          fill="url(#bolt)" stroke="#065f46" stroke-width="4"/>
+    <!-- wheels -->
+    <circle cx="330" cy="396" r="27" fill="#0f2e25"/>
+    <circle cx="428" cy="396" r="27" fill="#0f2e25"/>
+    <circle cx="330" cy="396" r="11" fill="#ffffff"/>
+    <circle cx="428" cy="396" r="11" fill="#ffffff"/>
+    <circle cx="330" cy="396" r="4.5" fill="#07805c"/>
+    <circle cx="428" cy="396" r="4.5" fill="#07805c"/>
   </g>
 </svg>
