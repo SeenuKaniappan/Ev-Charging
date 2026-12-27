@@ -112,9 +112,106 @@ let chargeTypeTouched = false;
 let endSocBeforeFull = '';
 let pickedLat = null;
 let pickedLng = null;
+
+// ---- Stored-data sanitization (v3.9 stability) ----
+// localStorage / backup files can contain malformed or hostile records
+// (old app versions, corrupted storage, edited backup files). Anything
+// loaded is cleaned here so one bad record can never crash the app,
+// show NaN, or inject HTML. Valid records are preserved as-is.
+function isValidDateStr(d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false;
+  const dt = new Date(d + 'T00:00:00');
+  return !isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === d;
+}
+function isValidTimeStr(t) {
+  if (!/^\d{2}:\d{2}$/.test(t || '')) return false;
+  const parts = t.split(':').map(Number);
+  return parts[0] >= 0 && parts[0] <= 23 && parts[1] >= 0 && parts[1] <= 59;
+}
+function safeSessionId(raw, fallback) {
+  if (typeof raw === 'number' && isFinite(raw)) return raw;
+  if (typeof raw === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw)) return raw;
+  return fallback;
+}
+function sanitizeSessionRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const date = String(raw.date || '');
+  const startTime = String(raw.startTime || '').slice(0, 5);
+  const startSoc = Number(raw.startSoc);
+  if (!isValidDateStr(date) || !isValidTimeStr(startTime)) return null;
+  if (!isFinite(startSoc) || startSoc < 0 || startSoc > 100) return null;
+  const endSoc = raw.endSoc == null || raw.endSoc === '' ? null : Number(raw.endSoc);
+  const endTime = raw.endTime ? String(raw.endTime).slice(0, 5) : null;
+  if ((endSoc == null) !== (endTime == null)) return null;
+  if (endSoc != null && (!isFinite(endSoc) || endSoc <= startSoc || endSoc > 100)) return null;
+  if (endTime != null && !isValidTimeStr(endTime)) return null;
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
+  const str = (v, max) => String(v == null ? '' : v).slice(0, max || 200);
+  const lat = raw.latitude == null || raw.latitude === '' || !isFinite(Number(raw.latitude)) ? null : Number(raw.latitude);
+  const lng = raw.longitude == null || raw.longitude === '' || !isFinite(Number(raw.longitude)) ? null : Number(raw.longitude);
+  const latOk = lat != null && lat >= -90 && lat <= 90 ? lat : null;
+  const lngOk = lng != null && lng >= -180 && lng <= 180 ? lng : null;
+  return {
+    id: safeSessionId(raw.id, 'restored-' + date + '-' + startTime.replace(':', '') + '-' + startSoc),
+    date: date,
+    startTime: startTime,
+    endTime: endTime,
+    startSoc: startSoc,
+    endSoc: endSoc,
+    location: raw.location === 'outside' ? 'outside' : 'home',
+    tariffUsed: num(raw.tariffUsed),
+    unitsKwh: num(raw.unitsKwh),
+    costInr: num(raw.costInr),
+    durationMin: num(raw.durationMin),
+    provider: raw.provider ? str(raw.provider, 80) : null,
+    providerOther: str(raw.providerOther, 80),
+    chargeType: ['AC', 'DC', 'unsure'].includes(raw.chargeType) ? raw.chargeType : null,
+    odometerKm: num(raw.odometerKm),
+    chargedToFull: !!raw.chargedToFull,
+    note: str(raw.note, 500),
+    locationName: str(raw.locationName, 200),
+    batteryKwhSnapshot: num(raw.batteryKwhSnapshot) || null,
+    vehicleNameSnapshot: str(raw.vehicleNameSnapshot, 120),
+    vehicleTypeSnapshot: str(raw.vehicleTypeSnapshot, 20),
+    chargingLossPct: num(raw.chargingLossPct),
+    batteryAddedKwh: num(raw.batteryAddedKwh),
+    consumedKwh: num(raw.consumedKwh),
+    consumedEstimated: raw.consumedEstimated == null ? null : !!raw.consumedEstimated,
+    unitsOverride: num(raw.unitsOverride) || null,
+    totalCostOverride: num(raw.totalCostOverride),
+    latitude: latOk != null && lngOk != null ? latOk : null,
+    longitude: latOk != null && lngOk != null ? lngOk : null,
+    updatedAt: num(raw.updatedAt) || Date.now()
+  };
+}
+function sanitizeSettingsRecord(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = Object.assign({}, DEFAULT_SETTINGS, src);
+  const pos = (v, fb) => (isFinite(Number(v)) && Number(v) > 0 ? Number(v) : fb);
+  const nonNeg = (v, fb) => (isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fb);
+  out.batteryKwh = pos(src.batteryKwh, DEFAULT_SETTINGS.batteryKwh);
+  out.homeTariff = nonNeg(src.homeTariff, DEFAULT_SETTINGS.homeTariff);
+  out.outsideTariff = nonNeg(src.outsideTariff, DEFAULT_SETTINGS.outsideTariff);
+  out.chargerKw = nonNeg(src.chargerKw, DEFAULT_SETTINGS.chargerKw);
+  out.chargingLossAcPct = Math.min(50, nonNeg(src.chargingLossAcPct, DEFAULT_SETTINGS.chargingLossAcPct));
+  out.chargingLossDcPct = Math.min(50, nonNeg(src.chargingLossDcPct, DEFAULT_SETTINGS.chargingLossDcPct));
+  out.petrolPriceInr = pos(src.petrolPriceInr, DEFAULT_SETTINGS.petrolPriceInr);
+  out.petrolMileageKmL = pos(src.petrolMileageKmL, DEFAULT_SETTINGS.petrolMileageKmL);
+  out.meterReading = src.meterReading == null ? '' : String(src.meterReading).slice(0, 30);
+  out.vehicleType = VEHICLE_MODELS[src.vehicleType] ? src.vehicleType : null;
+  out.carModel = typeof src.carModel === 'string' ? src.carModel.slice(0, 120) : '';
+  out.carName = typeof src.carName === 'string' ? src.carName.slice(0, 120) : '';
+  out.customCarName = typeof src.customCarName === 'string' ? src.customCarName.slice(0, 120) : '';
+  return out;
+}
+
 const LOCATIONS_KEY = 'evChargingLog.locations.v1';
 let savedLocations = load(LOCATIONS_KEY, [], (v) => Array.isArray(v));
 if (!Array.isArray(savedLocations)) savedLocations = [];
+savedLocations = savedLocations
+  .filter((x) => typeof x === 'string' && x.trim())
+  .map((x) => x.trim().slice(0, 200))
+  .filter((x, i, arr) => arr.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i);
 function modelKwh(name) {
   for (const type of Object.keys(VEHICLE_MODELS)) {
     for (const [, models] of VEHICLE_MODELS[type]) {
@@ -125,11 +222,28 @@ function modelKwh(name) {
 }
 
 
-let sessions = load(SESSIONS_KEY, [], (v) => Array.isArray(v));
+const rawStoredSessions = load(SESSIONS_KEY, [], (v) => Array.isArray(v));
+let sessions = [];
+{
+  const seenIds = new Set();
+  let droppedRecords = 0;
+  (Array.isArray(rawStoredSessions) ? rawStoredSessions : []).forEach((raw, i) => {
+    const clean = sanitizeSessionRecord(raw);
+    if (!clean) { droppedRecords++; return; }
+    if (seenIds.has(String(clean.id))) clean.id = 'recovered-' + i + '-' + clean.date;
+    seenIds.add(String(clean.id));
+    sessions.push(clean);
+  });
+  if (droppedRecords > 0) {
+    // Keep the original raw value preserved (recovery banner) and do not
+    // overwrite it until the user acknowledges - same as corrupted JSON.
+    preserveCorruptedValue(SESSIONS_KEY, storageGet(SESSIONS_KEY));
+  }
+}
 const savedSettings = load(SETTINGS_KEY, {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
 const hadSavedSettings = Object.keys(savedSettings).length > 0;
 const isFirstRun = !hadSavedSettings && sessions.length === 0;
-let settings = Object.assign({}, DEFAULT_SETTINGS, savedSettings);
+let settings = sanitizeSettingsRecord(savedSettings);
 if (!savedSettings.carModel && !savedSettings.carName) {
   // Existing user from before car selection: keep their battery size.
   if (Number(settings.batteryKwh) === 45) {
@@ -310,11 +424,12 @@ function fmtDuration(mins) {
   return m === 0 ? h + ' hrs' : h + ' hrs ' + m + ' min';
 }
 function fmtDate(iso) {
+  if (!isValidDateStr(iso)) return '—';
   const d = new Date(iso + 'T00:00:00');
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function fmtTime(t) {
-  if (!t) return '—';
+  if (!t || !isValidTimeStr(t)) return '—';
   const [h, m] = t.split(':').map(Number);
   const suffix = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 === 0 ? 12 : h % 12;
@@ -346,16 +461,6 @@ function readForm() {
     latitude: pickedLat,
     longitude: pickedLng
   };
-}
-function isValidDateStr(d) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false;
-  const dt = new Date(d + 'T00:00:00');
-  return !isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === d;
-}
-function isValidTimeStr(t) {
-  if (!/^\d{2}:\d{2}$/.test(t || '')) return false;
-  const [h, m] = t.split(':').map(Number);
-  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
 }
 function validate(v) {
   if (!v.date || !isValidDateStr(v.date)) return 'Please choose a valid date.';
@@ -463,7 +568,7 @@ function renderFinish() {
   if (!open.length) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
   panel.classList.remove('hidden');
   panel.innerHTML = '<h2>⚡ Charging in progress</h2>' + open.map((s) =>
-    '<div class="session" data-finish-id="' + s.id + '">' +
+    '<div class="session" data-finish-id="' + esc(s.id) + '">' +
       '<div class="session-top"><span class="session-title">' + fmtDate(s.date) + ' · started ' + fmtTime(s.startTime) + ' at ' + s.startSoc + '%</span>' +
       '<span class="badge progress">' + (s.location === 'home' ? 'Home' : 'Outside') + '</span></div>' +
       '<div class="grid2">' +
@@ -477,11 +582,11 @@ function renderFinish() {
   panel.querySelectorAll('.finish-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const wrap = btn.closest('[data-finish-id]');
-      const id = Number(wrap.getAttribute('data-finish-id'));
+      const id = wrap.getAttribute('data-finish-id');
       const endTime = wrap.querySelector('.finish-end-time').value;
       const endSocRaw = wrap.querySelector('.finish-end-soc').value;
       const msg = wrap.querySelector('.finish-message');
-      const s = sessions.find((x) => x.id === id);
+      const s = sessions.find((x) => String(x.id) === id);
       if (!s) return;
       if (!endTime || endSocRaw === '') { msg.textContent = 'Enter end time and end battery %.'; return; }
       const endSoc = Number(endSocRaw);
@@ -497,7 +602,7 @@ function renderFinish() {
         s
       );
       updated.id = s.id;
-      sessions = sessions.map((x) => (x.id === id ? updated : x));
+      sessions = sessions.map((x) => (String(x.id) === id ? updated : x));
       saveAll();
       scheduleDriveAutoSync();
       renderAll();
@@ -633,8 +738,10 @@ function renderHistory() {
     if (costPerPercent != null) extraBits.push(fmtMoney(costPerPercent) + ' per %');
     if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid' : 'tariff ' + fmtMoney(s.tariffUsed) + '/unit');
     if (prov && prov !== startPlace) extraBits.push(esc(prov));
-    if (s.latitude != null && s.longitude != null) {
-      extraBits.push('📍 <a href="https://www.google.com/maps?q=' + s.latitude + ',' + s.longitude +
+    if (isFinite(Number(s.latitude)) && isFinite(Number(s.longitude)) &&
+        Math.abs(Number(s.latitude)) <= 90 && Math.abs(Number(s.longitude)) <= 180 &&
+        s.latitude != null && s.longitude != null) {
+      extraBits.push('📍 <a href="https://www.google.com/maps?q=' + Number(s.latitude) + ',' + Number(s.longitude) +
         '" target="_blank" rel="noopener">' + esc(s.locationName || 'View on map') + '</a>');
     } else if (s.locationName && s.locationName !== startPlace) {
       extraBits.push('📍 ' + esc(s.locationName));
@@ -670,21 +777,21 @@ function renderHistory() {
       '</div>' +
       (extraBits.length ? '<div class="session-meta">' + extraBits.join(' · ') + '</div>' : '') +
       '<div class="session-actions">' +
-        '<button type="button" class="secondary small" data-edit="' + s.id + '" aria-label="Edit session on ' + fmtDate(s.date) + '">Edit</button>' +
-        '<button type="button" class="danger small" data-delete="' + s.id + '" aria-label="Delete session on ' + fmtDate(s.date) + '">Delete</button>' +
+        '<button type="button" class="secondary small" data-edit="' + esc(s.id) + '" aria-label="Edit session on ' + fmtDate(s.date) + '">Edit</button>' +
+        '<button type="button" class="danger small" data-delete="' + esc(s.id) + '" aria-label="Delete session on ' + fmtDate(s.date) + '">Delete</button>' +
       '</div></div>';
   }).join('');
   box.querySelectorAll('[data-edit]').forEach((btn) => {
-    btn.addEventListener('click', () => startEdit(Number(btn.getAttribute('data-edit'))));
+    btn.addEventListener('click', () => startEdit(btn.getAttribute('data-edit')));
   });
   box.querySelectorAll('[data-delete]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = Number(btn.getAttribute('data-delete'));
-      const s = sessions.find((x) => x.id === id);
+      const id = btn.getAttribute('data-delete');
+      const s = sessions.find((x) => String(x.id) === id);
       if (!s) return;
       if (!confirm('Delete the session on ' + fmtDate(s.date) + '?')) return;
-      sessions = sessions.filter((x) => x.id !== id);
-      if (editingId === id) cancelEdit();
+      sessions = sessions.filter((x) => String(x.id) !== id);
+      if (String(editingId) === id) cancelEdit();
       saveAll();
       scheduleDriveAutoSync();
       renderAll();
@@ -722,9 +829,9 @@ function resetForm() {
   renderSavedLocations();
 }
 function startEdit(id) {
-  const s = sessions.find((x) => x.id === id);
+  const s = sessions.find((x) => String(x.id) === String(id));
   if (!s) return;
-  editingId = id;
+  editingId = s.id;
   $('date').value = s.date;
   $('startTime').value = s.startTime || '';
   $('endTime').value = s.endTime || '';
@@ -1895,8 +2002,30 @@ document.querySelectorAll('[data-station-filter]').forEach((btn) => {
 (function restoreStations() {
   try {
     const cached = JSON.parse(storageGet(STATIONS_CACHE_KEY) || 'null');
-    if (cached && cached.center && Date.now() - cached.at < 6 * 3600 * 1000) {
-      stationState = Object.assign(stationState, cached);
+    const centerOk = cached && cached.center &&
+      isFinite(Number(cached.center.lat)) && Math.abs(Number(cached.center.lat)) <= 90 &&
+      isFinite(Number(cached.center.lng)) && Math.abs(Number(cached.center.lng)) <= 180;
+    if (centerOk && Array.isArray(cached.stations) &&
+        isFinite(Number(cached.at)) && Date.now() - Number(cached.at) < 6 * 3600 * 1000) {
+      const cleanStations = cached.stations.filter((st) => st && typeof st === 'object' &&
+        typeof st.name === 'string' && isFinite(Number(st.lat)) && Math.abs(Number(st.lat)) <= 90 &&
+        isFinite(Number(st.lng)) && Math.abs(Number(st.lng)) <= 180)
+        .map((st) => Object.assign({}, st, {
+          lat: Number(st.lat), lng: Number(st.lng),
+          connectors: Array.isArray(st.connectors) ? st.connectors.filter((c) => typeof c === 'string') : [],
+          cls: st.cls && typeof st.cls === 'object'
+            ? { car: !!st.cls.car, two: !!st.cls.two }
+            : stationClass({}, Array.isArray(st.connectors) ? st.connectors : []),
+          distanceKm: isFinite(Number(st.distanceKm)) ? Number(st.distanceKm) : null
+        }));
+      stationState = {
+        center: { lat: Number(cached.center.lat), lng: Number(cached.center.lng) },
+        label: typeof cached.label === 'string' ? cached.label.slice(0, 120) : '',
+        stations: cleanStations,
+        radiusKm: isFinite(Number(cached.radiusKm)) ? Number(cached.radiusKm) : 10,
+        at: Number(cached.at),
+        filter: ['all', 'car', 'two'].includes(cached.filter) ? cached.filter : 'all'
+      };
       document.querySelectorAll('[data-station-filter]').forEach((b) =>
         b.classList.toggle('active', b.getAttribute('data-station-filter') === stationState.filter));
       renderStations();
@@ -1922,7 +2051,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.8';
+const APP_VERSION = '3.9';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
@@ -1953,7 +2082,8 @@ let entitlement = { state: 'unknown', productId: null, tokenHash: null, verified
   // re-query Play purchases on launch (queryEntitlement) and trust that, not
   // this cache: a stored boolean alone would be trivially editable.
   const cached = load(ENTITLEMENT_KEY, null,
-    (v) => !!v && typeof v === 'object' && typeof v.state === 'string');
+    (v) => !!v && typeof v === 'object' && !Array.isArray(v) &&
+      ['unknown', 'free', 'premium', 'pending'].includes(v.state));
   if (cached && BILLING_MODE === 'production') entitlement = cached;
 })();
 function hashPurchaseToken(token) {
@@ -2374,8 +2504,10 @@ function backupFilename() {
   return 'EV-Charging-Log-Backup-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.json';
 }
 function getBackupMeta() {
-  const meta = load(BACKUP_META_KEY, null, (v) => !!v && typeof v === 'object');
-  return meta && meta.at ? meta : null;
+  const meta = load(BACKUP_META_KEY, null, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+  return meta && isFinite(Number(meta.at)) && Number(meta.at) > 0
+    ? { at: Number(meta.at), count: isFinite(Number(meta.count)) ? Number(meta.count) : 0 }
+    : null;
 }
 function renderBackupStatus() {
   const el = $('backupStatus');
@@ -2417,67 +2549,14 @@ async function backupMyData() {
 }
 
 function sanitizeBackupSession(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const date = String(raw.date || '');
-  const startTime = String(raw.startTime || '');
-  const startSoc = Number(raw.startSoc);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  if (!/^\d{2}:\d{2}/.test(startTime)) return null;
-  if (!isFinite(startSoc) || startSoc < 0 || startSoc > 100) return null;
-  const endSoc = raw.endSoc == null || raw.endSoc === '' ? null : Number(raw.endSoc);
-  if (endSoc != null && (!isFinite(endSoc) || endSoc < startSoc || endSoc > 100)) return null;
-  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Number(v));
-  const str = (v, max) => String(v == null ? '' : v).slice(0, max || 200);
-  return {
-    id: raw.id != null && raw.id !== '' ? raw.id : ('restored-' + date + '-' + startTime + '-' + startSoc),
-    date: date,
-    startTime: startTime.slice(0, 5),
-    endTime: raw.endTime ? String(raw.endTime).slice(0, 5) : null,
-    startSoc: startSoc,
-    endSoc: endSoc,
-    location: raw.location === 'outside' ? 'outside' : 'home',
-    tariffUsed: num(raw.tariffUsed),
-    unitsKwh: num(raw.unitsKwh),
-    costInr: num(raw.costInr),
-    durationMin: num(raw.durationMin),
-    provider: raw.provider ? str(raw.provider, 80) : null,
-    providerOther: str(raw.providerOther, 80),
-    chargeType: raw.chargeType ? str(raw.chargeType, 20) : null,
-    odometerKm: num(raw.odometerKm),
-    chargedToFull: !!raw.chargedToFull,
-    note: str(raw.note, 500),
-    locationName: str(raw.locationName, 200),
-    batteryKwhSnapshot: num(raw.batteryKwhSnapshot),
-    vehicleNameSnapshot: str(raw.vehicleNameSnapshot, 120),
-    vehicleTypeSnapshot: str(raw.vehicleTypeSnapshot, 20),
-    chargingLossPct: num(raw.chargingLossPct),
-    batteryAddedKwh: num(raw.batteryAddedKwh),
-    consumedKwh: num(raw.consumedKwh),
-    consumedEstimated: raw.consumedEstimated == null ? null : !!raw.consumedEstimated,
-    unitsOverride: num(raw.unitsOverride),
-    totalCostOverride: num(raw.totalCostOverride),
-    latitude: num(raw.latitude),
-    longitude: num(raw.longitude),
-    updatedAt: num(raw.updatedAt) || Date.now()
-  };
+  return sanitizeSessionRecord(raw);
 }
 function sanitizeBackupSettings(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const num = (v, fallback) => (isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
-  const out = Object.assign({}, DEFAULT_SETTINGS);
-  out.batteryKwh = num(raw.batteryKwh, DEFAULT_SETTINGS.batteryKwh) || DEFAULT_SETTINGS.batteryKwh;
-  out.homeTariff = num(raw.homeTariff, DEFAULT_SETTINGS.homeTariff);
-  out.outsideTariff = num(raw.outsideTariff, DEFAULT_SETTINGS.outsideTariff);
-  out.chargerKw = num(raw.chargerKw, DEFAULT_SETTINGS.chargerKw);
-  out.chargingLossAcPct = Math.min(50, num(raw.chargingLossAcPct, DEFAULT_SETTINGS.chargingLossAcPct));
-  out.chargingLossDcPct = Math.min(50, num(raw.chargingLossDcPct, DEFAULT_SETTINGS.chargingLossDcPct));
-  out.petrolPriceInr = num(raw.petrolPriceInr, DEFAULT_SETTINGS.petrolPriceInr) || DEFAULT_SETTINGS.petrolPriceInr;
-  out.petrolMileageKmL = num(raw.petrolMileageKmL, DEFAULT_SETTINGS.petrolMileageKmL) || DEFAULT_SETTINGS.petrolMileageKmL;
-  out.meterReading = raw.meterReading == null ? '' : String(raw.meterReading).slice(0, 30);
-  out.vehicleType = VEHICLE_MODELS[raw.vehicleType] ? raw.vehicleType : 'car';
-  out.carModel = String(raw.carModel || DEFAULT_SETTINGS.carModel).slice(0, 120);
-  out.carName = String(raw.carName || out.carModel).slice(0, 120);
-  out.customCarName = String(raw.customCarName || '').slice(0, 120);
+  const out = sanitizeSettingsRecord(raw);
+  if (!out.carModel) out.carModel = DEFAULT_SETTINGS.carModel;
+  if (!out.carName) out.carName = out.carModel;
+  if (!out.vehicleType) out.vehicleType = typeOfModel(out.carModel) || 'car';
   return out;
 }
 function sessionExactKey(s) {
@@ -2626,11 +2705,15 @@ const DRIVE_SYNC_KEY = 'evChargingLog.driveAutoSync.v2';
 const DRIVE_SYNC_FILENAME = 'EV-Charging-Log-AutoSync.csv';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 let driveSyncState = load(DRIVE_SYNC_KEY, {});
-if (!driveSyncState || typeof driveSyncState !== 'object') driveSyncState = {};
-driveSyncState = Object.assign(
-  { clientId: '', connected: false, fileId: '', lastSyncedAt: 0, pendingSync: false },
-  driveSyncState
-);
+if (!driveSyncState || typeof driveSyncState !== 'object' || Array.isArray(driveSyncState)) driveSyncState = {};
+driveSyncState = {
+  clientId: typeof driveSyncState.clientId === 'string' ? driveSyncState.clientId.slice(0, 200) : '',
+  connected: driveSyncState.connected === true && typeof driveSyncState.clientId === 'string' && !!driveSyncState.clientId,
+  fileId: typeof driveSyncState.fileId === 'string' ? driveSyncState.fileId.slice(0, 200) : '',
+  lastSyncedAt: isFinite(Number(driveSyncState.lastSyncedAt)) && Number(driveSyncState.lastSyncedAt) > 0
+    ? Number(driveSyncState.lastSyncedAt) : 0,
+  pendingSync: driveSyncState.pendingSync === true
+};
 let driveAccessToken = '';
 let driveTokenExpiresAt = 0;
 let driveTokenClient = null;
