@@ -408,19 +408,58 @@ function renderSummary() {
   $('monthLabel').textContent = monthName(viewYear, viewMonth);
   const t = monthTotals(viewYear, viewMonth);
   $('statCost').textContent = fmtMoney(t.cost);
+  $('heroCost').textContent = fmtMoney(t.cost);
+  $('heroMonth').textContent = monthName(viewYear, viewMonth).toUpperCase() + ' TOTAL COST';
+  $('heroMeta').textContent = fmtNum(t.units) + ' units · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
+    (t.km != null ? ' · ' + t.km.toLocaleString('en-IN') + ' km' : '');
   $('statUnits').textContent = fmtNum(t.units) + ' kWh';
   $('statSessions').textContent = String(t.count);
   $('statSplit').textContent = fmtMoney(t.home) + ' / ' + fmtMoney(t.outside);
+  $('statHome').textContent = fmtMoney(t.home);
+  $('statOutside').textContent = fmtMoney(t.outside);
   $('statKm').textContent = t.km != null ? t.km.toLocaleString('en-IN') + ' km' : '—';
-  $('statCostPerKm').textContent = t.km != null && t.km > 0 ? fmtMoney(round2(t.cost / t.km)) + '/km' : '—';
-  let html = '';
-  for (let i = 0; i < 6; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const mt = monthTotals(d.getFullYear(), d.getMonth());
-    html += '<li><span>' + monthName(d.getFullYear(), d.getMonth()) + '</span><strong>' +
-      fmtMoney(mt.cost) + ' · ' + fmtNum(mt.units) + ' units · ' + mt.count + ' sessions</strong></li>';
+  const cpk = t.km != null && t.km > 0 ? fmtMoney(round2(t.cost / t.km)) + '/km' : '—';
+  $('statCostPerKm').textContent = cpk;
+  $('reportCostPerKm').textContent = cpk;
+  // Savings estimate only when odometer distance is known; assumption stated.
+  if (t.km != null && t.km > 0) {
+    const petrolCost = (t.km / 15) * 105;
+    const saved = round2(petrolCost - t.cost);
+    $('savingsValue').textContent = saved > 0 ? '₹' + Math.round(saved).toLocaleString('en-IN') + ' saved' : '—';
+    $('savingsNote').textContent = 'Estimate for ' + monthName(viewYear, viewMonth) + ': ' +
+      t.km.toLocaleString('en-IN') + ' km. Petrol estimate ₹105/litre at 15 km/litre = ₹' +
+      Math.round(petrolCost).toLocaleString('en-IN') + ' vs your EV cost ' + fmtMoney(t.cost) + '.';
+  } else {
+    $('savingsValue').textContent = 'Add odometer readings';
+    $('savingsNote').textContent = 'Add odometer km in charging entries to see your estimated petrol savings here.';
   }
-  $('lastSix').innerHTML = html;
+  const done = sessions.filter((x) => x.costInr != null && x.unitsKwh > 0);
+  if (done.length) {
+    const byP = {};
+    done.forEach((x) => {
+      const n = providerLabel(x) || (x.location === 'home' ? 'Home' : 'Outside');
+      if (!byP[n]) byP[n] = { cost: 0, units: 0 };
+      byP[n].cost += x.costInr; byP[n].units += x.unitsKwh;
+    });
+    const best = Object.keys(byP).map((n) => ({ n, per: byP[n].cost / byP[n].units }))
+      .sort((a, b) => a.per - b.per)[0];
+    $('reportCheapest').textContent = best.n + ' ' + fmtMoney(round2(best.per)) + '/kWh';
+  } else $('reportCheapest').textContent = '—';
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ d, mt: monthTotals(d.getFullYear(), d.getMonth()) });
+  }
+  const max = Math.max.apply(null, months.map((x) => x.mt.cost).concat([1]));
+  $('lastSix').innerHTML = months.map((x, idx) => {
+    const h = Math.max(4, Math.round((x.mt.cost / max) * 100));
+    const mon = x.d.toLocaleString('en-IN', { month: 'short' });
+    const title = monthName(x.d.getFullYear(), x.d.getMonth()) + ': ' + fmtMoney(x.mt.cost) +
+      ' · ' + fmtNum(x.mt.units) + ' units · ' + x.mt.count + ' sessions';
+    return '<div class="chart-col' + (idx === 5 ? ' current' : '') + '" title="' + title + '">' +
+      '<em>' + (x.mt.cost ? '₹' + Math.round(x.mt.cost).toLocaleString('en-IN') : '₹0') + '</em>' +
+      '<div class="chart-bar" style="height:' + h + '%"></div><small>' + mon + '</small></div>';
+  }).join('');
 }
 
 function renderHistory() {
@@ -487,7 +526,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); }
+function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); } catch (e) {} }
 
 function resetForm() {
   const d = new Date();
@@ -548,12 +587,12 @@ function startEdit(id) {
   $('cancelEditBtn').classList.remove('hidden');
   $('formMessage').textContent = '';
   updatePreview();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  showScreen('add');
 }
 function cancelEdit() {
   editingId = null;
-  $('formTitle').textContent = 'Add Charging Session';
-  $('saveBtn').textContent = 'Save Session';
+  $('formTitle').textContent = 'Add Charging';
+  $('saveBtn').textContent = 'Save Charging';
   $('cancelEditBtn').classList.add('hidden');
   resetForm();
   updatePreview();
@@ -1557,7 +1596,7 @@ function useStationLocation(s) {
   const details = $('moreDetails');
   if (details) details.open = true;
   $('formMessage').textContent = 'Charging station selected: ' + s.name + '. Now enter battery % and save.';
-  $('sessionForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  showScreen('add');
 }
 $('stationNearBtn').addEventListener('click', () => {
   const status = $('stationStatus');
@@ -1625,18 +1664,8 @@ window.EVStations = { haversineKm, parseStation, stationConnectors, directionsUr
 
 resetForm();
 
-// Settings panel: hidden until the user taps the Settings button at the bottom.
-$('settingsBtn').addEventListener('click', () => {
-  const panel = $('settingsSection');
-  const opening = panel.classList.contains('hidden');
-  panel.classList.toggle('hidden', !opening);
-  $('settingsBtn').setAttribute('aria-expanded', opening ? 'true' : 'false');
-  $('settingsBtn').textContent = opening ? '⚙️ Close Settings' : '⚙️ Settings';
-  if (opening) {
-    fillSettings();
-    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-});
+// Settings + Support live on the Settings screen.
+$('settingsBtn').addEventListener('click', () => { fillSettings(); showScreen('settings'); });
 
 fillSettings();
 renderAll();
@@ -1649,7 +1678,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
@@ -1711,14 +1740,10 @@ $('getPremiumBtn').addEventListener('click', () => {
 });
 
 function openFeedback() {
-  const panel = $('feedbackSection');
-  if (panel.classList.contains('hidden')) {
-    togglePanel($('supportBtn'), panel);
-  } else {
-    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+  showScreen('settings');
+  setTimeout(() => $('feedbackSection').scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
 }
-$('supportBtn').addEventListener('click', () => togglePanel($('supportBtn'), $('feedbackSection')));
+$('supportBtn').addEventListener('click', openFeedback);
 $('premiumSupportBtn').addEventListener('click', openFeedback);
 
 let fbRating = 0;
@@ -2195,3 +2220,55 @@ renderDriveSync();
 if (driveSyncState.connected && driveSyncState.pendingSync && driveSyncState.clientId) {
   setTimeout(runDriveAutoSync, 1500);
 }
+
+// ---- v3.1 premium redesign: screens, bottom nav, chips ----
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach((el) =>
+    el.classList.toggle('active', el.getAttribute('data-screen') === name));
+  document.querySelectorAll('[data-nav]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-nav') === name));
+  window.scrollTo({ top: 0 });
+  if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
+  if (name === 'settings') { try { fillSettings(); } catch (e) {} }
+  if (name === 'stations' && stationState && stationState.center) {
+    setTimeout(() => { try { renderStations(); } catch (e) {} }, 80);
+  }
+}
+document.querySelectorAll('[data-nav]').forEach((btn) =>
+  btn.addEventListener('click', () => showScreen(btn.getAttribute('data-nav'))));
+$('homeAddBtn').addEventListener('click', () => showScreen('add'));
+$('homeStationsBtn').addEventListener('click', () => showScreen('stations'));
+$('bellBtn').addEventListener('click', () => {
+  showScreen('reports');
+  const panel = $('premiumSection');
+  if (panel.classList.contains('hidden')) togglePanel($('premiumBanner'), panel, renderPremiumReports);
+});
+function syncVehicleChips() {
+  document.querySelectorAll('[data-vehicle-chip]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-vehicle-chip') === settings.vehicleType));
+  const hint = $('vehicleChipHint');
+  if (hint) hint.textContent = (settings.carName || 'Your vehicle') + ' · ' +
+    fmtNum(Number(settings.batteryKwh)) + ' kWh. Change model in Settings.';
+}
+document.querySelectorAll('[data-vehicle-chip]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    settings.vehicleType = btn.getAttribute('data-vehicle-chip');
+    saveAll();
+    syncVehicleChips();
+    try { fillSettings(); } catch (e) {}
+    $('vehicleChipHint').textContent = VEHICLE_LABELS[settings.vehicleType] +
+      ' selected. Select your exact model in Settings for correct battery size.';
+  }));
+function syncLocationChips() {
+  document.querySelectorAll('[data-location-chip]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-location-chip') === $('location').value));
+}
+document.querySelectorAll('[data-location-chip]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    $('location').value = btn.getAttribute('data-location-chip');
+    $('location').dispatchEvent(new Event('change'));
+    syncLocationChips();
+  }));
+$('location').addEventListener('change', syncLocationChips);
+syncVehicleChips();
+syncLocationChips();

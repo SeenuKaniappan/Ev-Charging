@@ -1,5 +1,5 @@
 {
-  "background_color": "#eef6f2",
+  "background_color": "#07151c",
   "description": "Track EV car, scooter and bike charging sessions with simple entry and automatic cost calculation.",
   "display": "standalone",
   "icons": [
@@ -15,5 +15,5 @@
   "scope": ".",
   "short_name": "EV Charging Log",
   "start_url": ".",
-  "theme_color": "#07805c"
+  "theme_color": "#07151c"
 }

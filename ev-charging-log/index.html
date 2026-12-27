@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>EV Charging Log</title>
 <meta name="description" content="Track EV charging sessions with simple entry and automatic cost calculation.">
-<meta name="theme-color" content="#0b7a55">
+<meta name="theme-color" content="#07151c">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="EV Charging Log">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -49,16 +49,200 @@
   </div>
 </section>
 
-<header class="hero">
-  <div class="hero-icon" aria-hidden="true"><img src="icon.svg" alt=""></div>
-  <h1>EV Charging Log</h1>
-  <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
-  <p>Simple charging entry. Units and cost calculate automatically.</p>
+<header class="topbar">
+  <div class="topbar-brand"><span class="topbar-icon" aria-hidden="true"><img src="icon.svg" alt=""></span><span>EV Charging Log</span></div>
+  <button type="button" id="bellBtn" class="bell-btn" aria-label="Premium reports and reminders">🔔</button>
 </header>
 
 <main>
+<div class="screen active" id="screen-home" data-screen="home">
+  <div class="hello-block">
+    <h1>Hello 👋</h1>
+    <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
+  </div>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
 
+  <section class="card dashboard" id="dashboardCard">
+    <div class="section-head">
+      <h2 class="sr-only">Monthly Summary</h2>
+      <div class="month-nav">
+        <button type="button" id="prevMonth" aria-label="Previous month">‹</button>
+        <strong id="monthLabel"></strong>
+        <button type="button" id="nextMonth" aria-label="Next month">›</button>
+      </div>
+    </div>
+    <div class="hero-card">
+      <small id="heroMonth">THIS MONTH TOTAL COST</small>
+      <strong id="heroCost">₹0</strong><span id="statCost" class="hidden">₹0</span><span id="statSplit" class="hidden"></span>
+      <span id="heroMeta">0 units · 0 sessions</span>
+      <span class="hero-bolt" aria-hidden="true">⚡</span>
+    </div>
+    <div class="home-actions">
+      <button type="button" id="homeAddBtn" class="gold-btn">＋ Add Charging</button>
+      <button type="button" id="homeStationsBtn" class="ghost-btn">📍 Find Charging Stations</button>
+    </div>
+    <div class="stats">
+      <div><span>Units</span><strong id="statUnits">0 kWh</strong></div>
+      <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
+      <div><span>🏠 Home</span><strong id="statHome">₹0</strong></div>
+      <div><span>🔌 Outside</span><strong id="statOutside">₹0</strong></div>
+      <div><span>Sessions</span><strong id="statSessions">0</strong></div>
+      <div><span>Total km</span><strong id="statKm">—</strong></div>
+    </div>
+    <h3>Last 6 months</h3>
+    <div id="lastSix" class="month-chart" role="img" aria-label="Last 6 months charging cost chart"></div>
+  </section>
+
+  <section class="card">
+    <h2>History</h2>
+    <div id="history"></div>
+  </section>
+
+</div>
+<div class="screen" id="screen-add" data-screen="add">
+  <section class="card">
+    <h2 id="formTitle">Add Charging</h2>
+    <p class="hint">Simple fields first. Units and cost calculate automatically.</p>
+    <div class="field-label">Vehicle</div>
+    <div class="chips vehicle-chips" role="group" aria-label="Vehicle type">
+      <button type="button" class="chip" data-vehicle-chip="car">🚗 Car</button>
+      <button type="button" class="chip" data-vehicle-chip="scooter">🛵 Scooter</button>
+      <button type="button" class="chip" data-vehicle-chip="bike">🏍️ Bike</button>
+    </div>
+    <p class="hint" id="vehicleChipHint"></p>
+    <form id="sessionForm">
+      <label>Date
+        <input type="date" id="date" required>
+      </label>
+      <div class="grid2">
+        <label>Start time
+          <input type="time" id="startTime" required>
+        </label>
+        <label>End time <span class="hint">(add later if still charging)</span>
+          <input type="time" id="endTime">
+        </label>
+      </div>
+      <div class="grid2">
+        <label>Start battery %
+          <input type="number" id="startSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="20">
+        </label>
+        <label>End battery % <span class="hint">(add later if still charging)</span>
+          <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
+        </label>
+      </div>
+      <div class="field-label">Location</div>
+      <div class="chips location-chips" role="group" aria-label="Charging location">
+        <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
+        <button type="button" class="chip" data-location-chip="outside">⚡ Outside</button>
+      </div>
+      <label class="sr-only">Location
+        <select id="location">
+          <option value="home">Home</option>
+          <option value="outside">Outside</option>
+        </select>
+      </label>
+      <button type="button" id="scanBtn" class="scan-btn">
+        <span>📷 Scan receipt or screenshot</span>
+        <span class="premium-badge">Premium</span>
+      </button>
+      <p class="hint scan-hint">Fills units, cost and provider from a charging bill photo. Check the values before saving. Needs internet.</p>
+      <input type="file" id="scanFile" accept="image/*" class="hidden" aria-label="Choose receipt photo">
+      <p id="scanMessage" class="message" role="status"></p>
+      <details id="moreDetails" class="more-details">
+        <summary>More details (optional)</summary>
+        <div class="more-body">
+          <label>Provider
+            <select id="provider"></select>
+          </label>
+          <label id="providerOtherWrap" class="hidden">Provider name
+            <input type="text" id="providerOther" placeholder="Type provider name" autocomplete="off">
+          </label>
+          <div class="field-label">Charging type</div>
+          <div class="segmented" role="group" aria-label="Charging type">
+            <button type="button" data-charge-type="AC">AC</button>
+            <button type="button" data-charge-type="DC">DC</button>
+            <button type="button" data-charge-type="unsure">Not sure</button>
+          </div>
+          <label class="toggle-row">
+            <span>Charged to full (100%)</span>
+            <input type="checkbox" id="chargedToFull" class="toggle">
+          </label>
+          <div class="grid2">
+            <label>Odometer (km, optional)
+              <input type="number" id="odometerKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 19564">
+            </label>
+            <div class="loc-field">
+              <label>Location name (optional)
+                <input type="text" id="locationName" placeholder="Type place name, e.g. Kanchipuram" autocomplete="off">
+              </label>
+              <div id="locationSuggestions" class="loc-suggestions hidden" role="listbox" aria-label="Location suggestions"></div>
+            </div>
+          </div>
+          <div id="savedLocations" class="chips" aria-label="Saved locations"></div>
+          <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
+          <p id="mapMessage" class="message" role="status"></p>
+          <div class="grid2">
+            <label>Actual units (kWh, optional)
+              <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
+            </label>
+            <label>Total cost paid (₹, optional)
+              <input type="number" id="totalCostOverride" min="0" step="0.01" inputmode="decimal" placeholder="Actual amount paid">
+            </label>
+          </div>
+          <p class="hint">Leave units / total cost blank to calculate automatically from battery % and tariff.</p>
+          <label>Note (optional)
+            <input type="text" id="note" placeholder="e.g. Chennai trip" autocomplete="off">
+          </label>
+        </div>
+      </details>
+      <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
+      <div class="actions">
+        <button type="submit" id="saveBtn" class="primary gold-save">Save Charging</button>
+        <button type="button" id="cancelEditBtn" class="secondary hidden">Cancel Edit</button>
+      </div>
+      <p id="formMessage" class="message" role="status"></p>
+    </form>
+  </section>
+
+</div>
+<div class="screen" id="screen-stations" data-screen="stations">
+  <div class="hello-block"><h1>Find Stations</h1><p class="car-line">Nearby EV charging for car, scooter and bike</p></div>
+  <section class="card stations-card" id="stationsCard">
+    <h2>⚡ Find Charging Stations</h2>
+    <p class="hint">Find nearby EV charging stations for car, scooter and bike. Free for everyone.</p>
+    <div class="actions station-main-actions">
+      <button type="button" id="stationNearBtn" class="primary">📍 Stations near me</button>
+      <button type="button" id="stationRefreshBtn" class="secondary">🔄 Refresh</button>
+      <a id="stationMapsBtn" class="secondary station-maps-btn" href="https://www.google.com/maps/search/EV+charging+station+near+me" target="_blank" rel="noopener">🗺️ Search in Google Maps</a>
+    </div>
+    <div class="station-search">
+      <input type="search" id="stationSearchInput" placeholder="Or type area, city or PIN code" autocomplete="off" aria-label="Search area, city or PIN code">
+      <button type="button" id="stationSearchBtn" class="secondary">Search</button>
+    </div>
+    <div class="chips station-filters" role="group" aria-label="Station filter">
+      <button type="button" class="chip station-chip active" data-station-filter="all">All</button>
+      <button type="button" class="chip station-chip" data-station-filter="car">🚗 Car (CCS / Type 2)</button>
+      <button type="button" class="chip station-chip" data-station-filter="two">🛵 Scooter / Bike</button>
+    </div>
+    <p id="stationStatus" class="message" role="status">Tap "Stations near me" to see charging stations around you.</p>
+    <div id="stationMap" class="hidden" aria-label="Map of nearby charging stations"></div>
+    <div id="stationList"></div>
+    <p class="hint station-note">Station data from OpenStreetMap and listed stations. Google Maps button shows all stations near you. Connector info may be missing for some stations. Availability and price may change — please check before going.</p>
+  </section>
+
+</div>
+<div class="screen" id="screen-reports" data-screen="reports">
+  <div class="hello-block"><h1>Reports ⭐</h1><p class="car-line">Premium · ₹150 lifetime</p></div>
+  <section class="card savings-card">
+    <small>⭐ PREMIUM REPORTS</small>
+    <h2 id="savingsTitle">Savings vs petrol</h2>
+    <strong id="savingsValue">Add odometer readings</strong>
+    <p class="hint" id="savingsNote">Add odometer km in charging entries to see your estimated petrol savings here.</p>
+    <div class="stats">
+      <div><span>Cheapest charging</span><strong id="reportCheapest">—</strong></div>
+      <div><span>Avg cost / km</span><strong id="reportCostPerKm">—</strong></div>
+    </div>
+  </section>
   <button type="button" id="premiumBanner" class="premium-banner" aria-expanded="false" aria-controls="premiumSection">
     <span class="premium-banner-star" aria-hidden="true">⭐</span>
     <span class="premium-banner-text">
@@ -137,146 +321,6 @@
   </section>
 
 
-  <section class="card">
-    <h2 id="formTitle">Add Charging Session</h2>
-    <form id="sessionForm">
-      <label>Date
-        <input type="date" id="date" required>
-      </label>
-      <div class="grid2">
-        <label>Start time
-          <input type="time" id="startTime" required>
-        </label>
-        <label>End time <span class="hint">(add later if still charging)</span>
-          <input type="time" id="endTime">
-        </label>
-      </div>
-      <div class="grid2">
-        <label>Start battery %
-          <input type="number" id="startSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="20">
-        </label>
-        <label>End battery % <span class="hint">(add later if still charging)</span>
-          <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
-        </label>
-      </div>
-      <label>Location
-        <select id="location">
-          <option value="home">Home</option>
-          <option value="outside">Outside</option>
-        </select>
-      </label>
-      <button type="button" id="scanBtn" class="scan-btn">
-        <span>📷 Scan receipt or screenshot</span>
-        <span class="premium-badge">Premium</span>
-      </button>
-      <p class="hint scan-hint">Fills units, cost and provider from a charging bill photo. Check the values before saving. Needs internet.</p>
-      <input type="file" id="scanFile" accept="image/*" class="hidden" aria-label="Choose receipt photo">
-      <p id="scanMessage" class="message" role="status"></p>
-      <details id="moreDetails" class="more-details">
-        <summary>More details (optional)</summary>
-        <div class="more-body">
-          <label>Provider
-            <select id="provider"></select>
-          </label>
-          <label id="providerOtherWrap" class="hidden">Provider name
-            <input type="text" id="providerOther" placeholder="Type provider name" autocomplete="off">
-          </label>
-          <div class="field-label">Charging type</div>
-          <div class="segmented" role="group" aria-label="Charging type">
-            <button type="button" data-charge-type="AC">AC</button>
-            <button type="button" data-charge-type="DC">DC</button>
-            <button type="button" data-charge-type="unsure">Not sure</button>
-          </div>
-          <label class="toggle-row">
-            <span>Charged to full (100%)</span>
-            <input type="checkbox" id="chargedToFull" class="toggle">
-          </label>
-          <div class="grid2">
-            <label>Odometer (km, optional)
-              <input type="number" id="odometerKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 19564">
-            </label>
-            <div class="loc-field">
-              <label>Location name (optional)
-                <input type="text" id="locationName" placeholder="Type place name, e.g. Kanchipuram" autocomplete="off">
-              </label>
-              <div id="locationSuggestions" class="loc-suggestions hidden" role="listbox" aria-label="Location suggestions"></div>
-            </div>
-          </div>
-          <div id="savedLocations" class="chips" aria-label="Saved locations"></div>
-          <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
-          <p id="mapMessage" class="message" role="status"></p>
-          <div class="grid2">
-            <label>Actual units (kWh, optional)
-              <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
-            </label>
-            <label>Total cost paid (₹, optional)
-              <input type="number" id="totalCostOverride" min="0" step="0.01" inputmode="decimal" placeholder="Actual amount paid">
-            </label>
-          </div>
-          <p class="hint">Leave units / total cost blank to calculate automatically from battery % and tariff.</p>
-          <label>Note (optional)
-            <input type="text" id="note" placeholder="e.g. Chennai trip" autocomplete="off">
-          </label>
-        </div>
-      </details>
-      <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
-      <div class="actions">
-        <button type="submit" id="saveBtn" class="primary">Save Session</button>
-        <button type="button" id="cancelEditBtn" class="secondary hidden">Cancel Edit</button>
-      </div>
-      <p id="formMessage" class="message" role="status"></p>
-    </form>
-  </section>
-
-  <section class="card">
-    <div class="section-head">
-      <h2>Monthly Summary</h2>
-      <div class="month-nav">
-        <button type="button" id="prevMonth" aria-label="Previous month">‹</button>
-        <strong id="monthLabel"></strong>
-        <button type="button" id="nextMonth" aria-label="Next month">›</button>
-      </div>
-    </div>
-    <div class="stats">
-      <div><span>Total cost</span><strong id="statCost">₹0</strong></div>
-      <div><span>Total units</span><strong id="statUnits">0 kWh</strong></div>
-      <div><span>Sessions</span><strong id="statSessions">0</strong></div>
-      <div><span>Home / Outside</span><strong id="statSplit">₹0 / ₹0</strong></div>
-      <div><span>Total km (odometer)</span><strong id="statKm">—</strong></div>
-      <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
-    </div>
-    <h3>Last 6 months</h3>
-    <ul id="lastSix" class="simple-list"></ul>
-  </section>
-
-  <section class="card stations-card" id="stationsCard">
-    <h2>⚡ Find Charging Stations</h2>
-    <p class="hint">Find nearby EV charging stations for car, scooter and bike. Free for everyone.</p>
-    <div class="actions station-main-actions">
-      <button type="button" id="stationNearBtn" class="primary">📍 Stations near me</button>
-      <button type="button" id="stationRefreshBtn" class="secondary">🔄 Refresh</button>
-      <a id="stationMapsBtn" class="secondary station-maps-btn" href="https://www.google.com/maps/search/EV+charging+station+near+me" target="_blank" rel="noopener">🗺️ Search in Google Maps</a>
-    </div>
-    <div class="station-search">
-      <input type="search" id="stationSearchInput" placeholder="Or type area, city or PIN code" autocomplete="off" aria-label="Search area, city or PIN code">
-      <button type="button" id="stationSearchBtn" class="secondary">Search</button>
-    </div>
-    <div class="chips station-filters" role="group" aria-label="Station filter">
-      <button type="button" class="chip station-chip active" data-station-filter="all">All</button>
-      <button type="button" class="chip station-chip" data-station-filter="car">🚗 Car (CCS / Type 2)</button>
-      <button type="button" class="chip station-chip" data-station-filter="two">🛵 Scooter / Bike</button>
-    </div>
-    <p id="stationStatus" class="message" role="status">Tap "Stations near me" to see charging stations around you.</p>
-    <div id="stationMap" class="hidden" aria-label="Map of nearby charging stations"></div>
-    <div id="stationList"></div>
-    <p class="hint station-note">Station data from OpenStreetMap and listed stations. Google Maps button shows all stations near you. Connector info may be missing for some stations. Availability and price may change — please check before going.</p>
-  </section>
-
-  <section class="card">
-    <h2>History</h2>
-    <div id="history"></div>
-  </section>
-
   <section class="card export-card" id="driveSyncCard">
     <h2>🔄 Auto Sync to Google Drive <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint">⭐ Premium feature — free to test in this test version.</p>
@@ -305,12 +349,14 @@
     <p id="exportMessage" class="message" role="status"></p>
   </section>
 
-  <nav class="footer-btns" aria-label="Settings and support">
-    <button type="button" id="settingsBtn" class="footer-btn" aria-expanded="false" aria-controls="settingsSection">⚙️ Settings</button>
-    <button type="button" id="supportBtn" class="footer-btn" aria-expanded="false" aria-controls="feedbackSection">💬 Support &amp; Feedback</button>
+</div>
+<div class="screen" id="screen-settings" data-screen="settings">
+  <div class="hello-block"><h1>Settings</h1><p class="car-line">Vehicle, tariff and support</p></div>
+  <nav class="footer-btns sr-only" aria-hidden="true">
+    <button type="button" id="settingsBtn" class="footer-btn" aria-expanded="true" aria-controls="settingsSection">⚙️ Settings</button>
+    <button type="button" id="supportBtn" class="footer-btn" aria-expanded="true" aria-controls="feedbackSection">💬 Support &amp; Feedback</button>
   </nav>
-
-  <section class="card hidden" id="settingsSection">
+  <section class="card" id="settingsSection">
     <h2>⚙️ Settings</h2>
     <p class="hint">Set these once. Changing tariff does not change the cost of sessions already saved.</p>
     <form id="settingsForm">
@@ -360,7 +406,7 @@
 
   </section>
 
-  <section class="card hidden" id="feedbackSection">
+  <section class="card" id="feedbackSection">
     <h2>💬 Support &amp; Feedback</h2>
     <p class="hint">Any problem, idea or Premium question? Drop your feedback here — it opens your email app, ready to send to our support.</p>
     <form id="feedbackForm">
@@ -394,7 +440,15 @@
     </form>
   </section>
 
+</div>
 </main>
+<nav class="bottom-nav" aria-label="Main navigation">
+  <button type="button" data-nav="home" class="active" aria-label="Home"><span>⌂</span><small>Home</small></button>
+  <button type="button" data-nav="add" aria-label="Add charging"><span>＋</span><small>Add</small></button>
+  <button type="button" data-nav="stations" aria-label="Find charging stations"><span>📍</span><small>Stations</small></button>
+  <button type="button" data-nav="reports" aria-label="Reports"><span>▥</span><small>Reports</small></button>
+  <button type="button" data-nav="settings" aria-label="Settings"><span>⚙</span><small>Settings</small></button>
+</nav>
 
 <section id="mapModal" class="map-modal hidden" aria-live="polite">
   <div class="map-card">
