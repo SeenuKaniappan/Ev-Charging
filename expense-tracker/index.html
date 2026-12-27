@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Seenu Expense Tracker</title>
+<meta name="theme-color" content="#0b7a5c">
+<meta name="description" content="Track purchases and expenses, category-wise, month-wise.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAGBklEQVR42u2cTWxUVRiGz7mdaZHSToGA/DSoSJG2G7r2j8QIIWHvDnWhgZUI0y7c6EKCkUS3LpC2URMTV5omrkxcSUy0IfEPYqVaKaiM0rSlP854j4shNQGEztzzd895nsxiSMq9k/u9837vd+65I9sO7xcAzZJwCQABgTMKQkquAuBA4MyBuAiQRUAoCHAgIAMBUxjgQABkIGAKAxwIyEAATGGAAwECgkBbmKSFAQ4EjPGQUwGhIMCBgAwEeXUgLAhwICADAVMY4EAAZCBgCgMcCMhAAExhQAsDbx2IDA20MCBEAxkI4nQgLAhwICADAVMY4EAAZCBgCgMcCMhAAExhQAsDWhjQwgBwINArIPQDGR0ICQFTGMSWgWRS4OprRKW1WKYwmbRQb0NfSJX+E7gDSYl6jH85lbIno8SmdFBPeN9SprBgNaREGo4DScY9prDm1aNQjwsTEomSqXkBcS8jbBXl3YFkikDdyUdJlahApjAINAPRwuhinodoCDgF0cIgqwOZtiDFVXbqQIZbGB2MDkYGAmcKsjCF0cKYwgD9MIVBTqcwCHkKw4GADARBT2HAFJaB+ZPvUUOHrHv9eTIQ+JyBaGG0MEI0uArRtDDI6kBYUNgOxEIi+O1AXAQyEFMYuJrCiEBEIDIQMIXFzcLYnb/Jaw9lfrjd9KZ6iuehbm7/Aw1KYgqLRzc6lRTnFPb55e/8rP2+7n776rnlvzeoIdMLiVKYfQWknuyfLaN6mjmI4fomeI+dT7gwlmhRj4mjZXQgafYVlnqa+5yGir2qwxquL+tAkNGBwL+Zy5ODr3KMZ44XuS7wPeayqLZzZB+Svfqc1uzBoQ95t5C4r7vf8yitV+UfX77/nR933OUPju35+cDWa82fIMKFRJ81pN0jryy2fVnpussf/LHUmu0MUW6qz0svy95WjvZMHe2Zqqby25mOE+O95693CiG2r136Yv+5jmKtodPdOQmxnSMGioka2DD7waPni4kSQkwvrHl/cnsuPnlBMoU55ZYMVJBpVbQIId6+8OAn05uzZyDJdo6wp/f/y0CV5dbKcmtDGajx+6zhZqB4qGeg+vsbtZb+sSdmqwUhxIu7fn1j4IKGE7CpPhIm5+97+eu+unqEEIe6f9d0YB5tDpoPf9n61g8PzVaL15ZaV36O9EjP1GObrudBP2Qg18z8XZyYa1/55yOdN47tmXzmgat5+fye3guzs5Dow2rT01sqrya7q6kUQjy15c+PHh/XfIIIH222tgztw3r3wx0LL+y6GaI/+23jp1c25ctBY9+R6IOGhvoubWyr1t+Xx3vnqoVcCSj6HYkmTtrQekxnsfZK/0T9/dXFtte+6dF5UnYkxsDhndN9pfn6+5Gfus9V1ufIgbx7KiNCWqQ6ufdi/b0S4qWvepdTTd9t809loCAjNHpX4cnNfx3cdvOe18Rc++nvd2o6ndn6+rWQ6GQnkD9bR07tvTiwYbb+vijTmpIFqTQ4kNl1IM+wrCGvNh7taF8s917K2xjv0xRmuaimT2Tt3vg9NtWbfHm65BDAjsSV0pre8e72hzuYwrxL05oPbri+BUmRg0ZG+OscmJDOw5p2IKprU0O68pA/P1jGo835y9SNqYdfqqed+ek9Kw5ETZ1paPVu1Lxu2FQfs5J0+A3PhdHXPMb4GF86cxx9uKJ05riFMZ4WFjDGi0uIRj/ej/Gld09QSgf9y8plN7+dQ0ohZelsmYpaVc/Zsp3KspAIfk9h/41jw5iQLfsZLlsrayKsnUrI0vAg1TWvnkGbNU0snksIKUojaMikekYGLRdUuuosM8+dpt4a6XL0zbQ0hd3+6hodoura1DM65KqO0oeeMvPsm4igSd24RpZGCSXQPNwLg4wZCCCTA2FAQAsDHAjIQBClA2FBgAMBGQiYwgAHAiADAVMY4EAQgwNhQMAUBkxhQAYCWhgALQxoYZAjB8KCAAcCMhAwhQEOBEAGAqYwwIGADATAFAYmBUQEAjIQ0MKAEA20MICGHQgLAhwIyEDAFAY4EAAZCJjCAAcCMhAAUxjgQEAGgiD5F3mEV4+ndtH7AAAAAElFTkSuQmCC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Expenses">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="app-header">
+  <img class="app-icon" src="icon.svg" alt="">
+  <div>
+    <h1>Seenu Expense Tracker</h1>
+    <p id="headerMonth">This month</p>
+  </div>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section id="screen-home" class="screen active">
+    <div class="hero card">
+      <div class="hero-label">This month total (paid)</div>
+      <div class="hero-amount" id="monthTotal">₹0</div>
+      <div class="hero-sub" id="monthCount"></div>
+    </div>
+    <div class="grid2">
+      <div class="card stat">
+        <div class="stat-label">Today expense</div>
+        <div class="stat-value" id="todayTotal">₹0</div>
+      </div>
+      <div class="card stat due">
+        <div class="stat-label">Due bills</div>
+        <div class="stat-value" id="dueTotal">₹0</div>
+        <div class="stat-sub" id="dueCount"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Category chart — this month</h2>
+      <div id="categoryChart"></div>
+    </div>
+    <div class="card" id="dueCard">
+      <h2>Due / unpaid</h2>
+      <div id="dueList"></div>
+    </div>
+  </section>
+
+  <!-- ADD EXPENSE -->
+  <section id="screen-add" class="screen">
+    <div class="card">
+      <h2 id="expenseFormTitle">Add Expense</h2>
+      <form id="expenseForm">
+        <label>Amount (₹)
+          <input id="expAmount" type="number" inputmode="decimal" min="0" step="0.01" required placeholder="0">
+        </label>
+        <label>Category
+          <select id="expCategory"></select>
+        </label>
+        <label>Date
+          <input id="expDate" type="date" required>
+        </label>
+        <label>Description
+          <input id="expDesc" type="text" required placeholder="e.g. Airtel Black bill">
+        </label>
+        <label>Payment method
+          <select id="expPayment">
+            <option>UPI</option><option>Cash</option><option>Card</option>
+            <option>Bank transfer</option><option>Other</option>
+          </select>
+        </label>
+        <label>Status
+          <select id="expPaid">
+            <option value="yes">Paid</option>
+            <option value="no">Due / unpaid</option>
+          </select>
+        </label>
+        <button class="primary" type="submit" id="expSaveBtn">Save Expense</button>
+        <button class="ghost hidden" type="button" id="expCancelBtn">Cancel edit</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ADD PURCHASE -->
+  <section id="screen-purchase" class="screen">
+    <div class="card">
+      <h2 id="purchaseFormTitle">Add Purchase</h2>
+      <p class="hint">Shopping bill? Enter store and category amounts. It saves as one expense with full breakdown.</p>
+      <form id="purchaseForm">
+        <label>Store name
+          <input id="purStore" type="text" required placeholder="e.g. Pothys Retail">
+        </label>
+        <label>Date
+          <input id="purDate" type="date" required>
+        </label>
+        <div class="breakdown">
+          <div class="breakdown-title">Category amounts (₹)</div>
+          <label>Vegetables <input class="pur-part" data-key="Vegetables" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+          <label>Fruits <input class="pur-part" data-key="Fruits" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+          <label>Groceries <input class="pur-part" data-key="Groceries" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+          <label>Snacks <input class="pur-part" data-key="Snacks" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+          <label>Personal care <input class="pur-part" data-key="Personal care" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+          <label>Other <input class="pur-part" data-key="Other" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0"></label>
+        </div>
+        <label>Total amount (₹)
+          <input id="purTotal" type="number" inputmode="decimal" min="0" step="0.01" required placeholder="Auto from above">
+        </label>
+        <p class="hint" id="purSumHint"></p>
+        <label>Payment method
+          <select id="purPayment">
+            <option>UPI</option><option>Cash</option><option>Card</option>
+            <option>Bank transfer</option><option>Other</option>
+          </select>
+        </label>
+        <label>Status
+          <select id="purPaid">
+            <option value="yes">Paid</option>
+            <option value="no">Due / unpaid</option>
+          </select>
+        </label>
+        <button class="primary" type="submit" id="purSaveBtn">Save Purchase</button>
+        <button class="ghost hidden" type="button" id="purCancelBtn">Cancel edit</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="screen-history" class="screen">
+    <div class="card">
+      <h2>History</h2>
+      <input id="searchBox" type="search" placeholder="Search store, bill, category…">
+      <div id="historyList"></div>
+    </div>
+  </section>
+
+  <!-- REPORT -->
+  <section id="screen-report" class="screen">
+    <div class="card">
+      <h2>Monthly Report</h2>
+      <label>Month
+        <input id="reportMonth" type="month">
+      </label>
+      <div class="hero-amount small" id="reportTotal">₹0</div>
+      <div class="hint" id="reportSub"></div>
+      <div id="reportCategories"></div>
+      <button class="primary" id="exportBtn" type="button">Export CSV for Google Drive</button>
+      <p class="hint">CSV file downloads / shares from your phone. Save it in Google Drive, or send it to Muse to update the Drive sheets.</p>
+    </div>
+    <div class="card">
+      <h2>All months</h2>
+      <div id="allMonths"></div>
+    </div>
+  </section>
+
+  <footer class="help">
+    <p><strong>How data works:</strong> Entries you add here save on this phone only, and the app works offline after first load. Your Google Drive Purchase Tracker and Expense Tracker sheets are the master record — Muse updates them when you send a bill photo. Use Export CSV to move phone entries to Drive.</p>
+    <p class="version">Seenu Expense Tracker v1.0 · Starting entries from Dec 2026 can be edited or deleted.</p>
+  </footer>
+</main>
+
+<nav class="bottom-nav">
+  <button data-screen="home" class="active"><span>🏠</span>Home</button>
+  <button data-screen="add"><span>➕</span>Expense</button>
+  <button data-screen="purchase"><span>🛒</span>Purchase</button>
+  <button data-screen="history"><span>🧾</span>History</button>
+  <button data-screen="report"><span>📊</span>Report</button>
+</nav>
+
+<div id="toast" class="toast hidden"></div>
+<script src="script.js"></script>
+</body>
+</html>
