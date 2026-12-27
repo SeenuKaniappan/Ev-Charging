@@ -519,36 +519,57 @@ function renderHistory() {
   const odoMap = odometerStats();
   box.innerHTML = sorted.map((s) => {
     const finished = s.endSoc != null && s.endTime;
-    const increase = finished ? s.endSoc - s.startSoc : null;
-    const costPerPercent = finished && increase > 0 ? round2(s.costInr / increase) : null;
-    const pricePerKwh = finished && s.unitsKwh > 0 ? round2(s.costInr / s.unitsKwh) : null;
-    const extraBits = [];
+    const increase = finished && s.startSoc != null ? s.endSoc - s.startSoc : null;
+    const costPerPercent = finished && increase > 0 && isFinite(s.costInr) ? round2(s.costInr / increase) : null;
+    const pricePerKwh = finished && s.unitsKwh > 0 && isFinite(s.costInr) ? round2(s.costInr / s.unitsKwh) : null;
     const prov = providerLabel(s);
-    if (prov) extraBits.push(esc(prov));
-    if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType);
-    if (s.locationName) {
-      extraBits.push(s.latitude != null && s.longitude != null
-        ? '📍 <a href="https://www.google.com/maps?q=' + s.latitude + ',' + s.longitude + '" target="_blank" rel="noopener">' + esc(s.locationName) + '</a>'
-        : '📍 ' + esc(s.locationName));
-    } else if (s.latitude != null && s.longitude != null) {
-      extraBits.push('📍 <a href="https://www.google.com/maps?q=' + s.latitude + ',' + s.longitude + '" target="_blank" rel="noopener">View on map</a>');
+    const startPlace = s.locationName || prov || '';
+    const startSub = 'Charging started' + (startPlace ? ' · ' + esc(startPlace) : '');
+    const finishSub = finished
+      ? 'Finished' + (increase != null ? ' · +' + increase + '%' : '') +
+        (s.durationMin != null ? ' · ' + fmtDuration(s.durationMin) : '')
+      : 'Charging in progress · finish this session from the panel at the top';
+    const extraBits = [];
+    if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType + ' charger');
+    if (costPerPercent != null) extraBits.push(fmtMoney(costPerPercent) + ' per %');
+    if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid' : 'tariff ' + fmtMoney(s.tariffUsed) + '/unit');
+    if (prov && prov !== startPlace) extraBits.push(esc(prov));
+    if (s.latitude != null && s.longitude != null) {
+      extraBits.push('📍 <a href="https://www.google.com/maps?q=' + s.latitude + ',' + s.longitude +
+        '" target="_blank" rel="noopener">' + esc(s.locationName || 'View on map') + '</a>');
+    } else if (s.locationName && s.locationName !== startPlace) {
+      extraBits.push('📍 ' + esc(s.locationName));
     }
-    if (s.odometerKm != null && s.odometerKm !== '') extraBits.push('Odometer ' + Number(s.odometerKm).toLocaleString('en-IN') + ' km');
+    if (s.odometerKm != null && s.odometerKm !== '' && isFinite(Number(s.odometerKm))) {
+      extraBits.push('Odometer ' + Number(s.odometerKm).toLocaleString('en-IN') + ' km');
+    }
     const os = odoMap[s.id];
     if (os) extraBits.push(os.kmDriven.toLocaleString('en-IN') + ' km since last charge' +
       (os.costPerKm != null ? ' · ' + fmtMoney(os.costPerKm) + '/km' : ''));
     if (s.note) extraBits.push('📝 ' + esc(s.note));
+    const badge = finished
+      ? (s.location === 'home' ? '🏠 Home' : '⚡ Outside')
+      : 'Charging…';
     return '<div class="session">' +
       '<div class="session-top"><span class="session-title">' + fmtDate(s.date) + '</span>' +
-      '<span class="badge' + (finished ? '' : ' progress') + '">' + (finished ? (s.location === 'home' ? 'Home' : 'Outside') : 'Charging…') + '</span></div>' +
-      '<div class="session-meta">' +
-        fmtTime(s.startTime) + ' → ' + (finished ? fmtTime(s.endTime) : '—') +
-        ' · ' + s.startSoc + '%' + (finished ? ' → ' + s.endSoc + '% (+' + increase + '%)' : '') +
-        (finished ? '<br>' + fmtNum(s.unitsKwh) + ' units · ' + fmtMoney(s.costInr) +
-          ' · ' + fmtMoney(pricePerKwh) + '/kWh · ' + fmtMoney(costPerPercent) + ' per % · ' + fmtDuration(s.durationMin) +
-          (s.totalCostOverride != null ? ' · actual paid' : ' · tariff ' + fmtMoney(s.tariffUsed) + '/unit') : '<br>Finish this session from the panel at the top.') +
-        (extraBits.length ? '<br>' + extraBits.join(' · ') : '') +
+      '<span class="badge' + (finished ? '' : ' progress') + '">' + badge + '</span></div>' +
+      '<div class="timeline">' +
+        '<div class="tl-point"><strong>' + fmtTime(s.startTime) +
+          (s.startSoc != null ? ' · ' + s.startSoc + '%' : '') + '</strong>' +
+          '<span>' + startSub + '</span></div>' +
+        '<div class="tl-point' + (finished ? '' : ' tl-progress') + '"><strong>' +
+          (finished ? fmtTime(s.endTime) + ' · ' + s.endSoc + '%' : 'Charging in progress') + '</strong>' +
+          '<span>' + finishSub + '</span></div>' +
       '</div>' +
+      '<div class="session-stats">' +
+        '<div class="session-stat"><small>COST</small><strong>' +
+          (finished && isFinite(s.costInr) ? fmtMoney(s.costInr) : '—') + '</strong></div>' +
+        '<div class="session-stat"><small>UNITS</small><strong>' +
+          (finished && isFinite(s.unitsKwh) ? fmtNum(s.unitsKwh) : '—') + '</strong></div>' +
+        '<div class="session-stat"><small>RATE</small><strong>' +
+          (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/kWh' : '—') + '</strong></div>' +
+      '</div>' +
+      (extraBits.length ? '<div class="session-meta">' + extraBits.join(' · ') + '</div>' : '') +
       '<div class="session-actions">' +
         '<button type="button" class="secondary small" data-edit="' + s.id + '" aria-label="Edit session on ' + fmtDate(s.date) + '">Edit</button>' +
         '<button type="button" class="danger small" data-delete="' + s.id + '" aria-label="Delete session on ' + fmtDate(s.date) + '">Delete</button>' +
@@ -1739,7 +1760,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.4';
+const APP_VERSION = '3.5';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
