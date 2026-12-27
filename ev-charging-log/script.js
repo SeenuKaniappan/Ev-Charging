@@ -757,7 +757,7 @@ function renderFinish() {
 }
 
 
-// ---- Charging reminder (v3.12, Premium; free to test in test build) ----
+// ---- Charging reminder (v3.12, message updated v3.13, Premium; free to test in test build) ----
 // A reminder is tied to an in-progress (finish-later) session + vehicle.
 // Android: real local notification via AlarmManager (native bridge).
 // Web/PWA: Notification API while the app is open + in-app due banner;
@@ -798,15 +798,15 @@ function saveReminders() { storageSet(REMINDERS_KEY, JSON.stringify(reminders));
 function reminderForSession(sessionId) {
   return reminders.find((r) => String(r.sessionId) === String(sessionId)) || null;
 }
-function reminderMessage(vehicleName) {
-  return 'Charging time over. Please check your ' + (vehicleName || 'vehicle') + ' and update battery %.';
+function reminderMessage() {
+  return 'Reminder: your vehicle is charging.';
 }
 function nativeReminderSchedule(r) {
   try {
     const bridge = window.AndroidReminder;
     if (bridge && typeof bridge.schedule === 'function') {
       return String(bridge.schedule(String(r.sessionId), Number(r.fireAt),
-        '⚡ EV Charging Log', reminderMessage(r.vehicleName), r.vehicleName || ''));
+        'EV Charging Log', reminderMessage(), r.vehicleName || ''));
     }
   } catch (e) {}
   return '';
@@ -872,8 +872,8 @@ function pruneReminders() {
 function webNotifyReminder(r) {
   try {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const title = '⚡ EV Charging Log';
-    const opts = { body: reminderMessage(r.vehicleName), tag: 'ev-reminder-' + r.sessionId, icon: 'icon.svg' };
+    const title = 'EV Charging Log';
+    const opts = { body: reminderMessage(), tag: 'ev-reminder-' + r.sessionId, icon: 'icon.svg', badge: 'icon.svg' };
     if (navigator.serviceWorker && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then((reg) => {
         if (reg && reg.showNotification) reg.showNotification(title, opts);
@@ -926,7 +926,7 @@ function renderReminders(nowMs) {
       const due = r.status === 'due' || r.fireAt <= now;
       const s = sessions.find((x) => String(x.id) === String(r.sessionId));
       return '<div class="reminder-item" data-reminder-id="' + esc(r.sessionId) + '">' +
-        '<strong>' + (due ? esc(reminderMessage(r.vehicleName))
+        '<strong>' + (due ? esc(reminderMessage())
           : 'Reminder at ' + fmtClock(r.fireAt) + ' (' + fmtCountdown(r.fireAt - now) + ') · ' + esc(r.vehicleName || 'Vehicle')) + '</strong>' +
         (s ? '<div class="hint">Started ' + fmtTime(s.startTime) + ' at ' + s.startSoc + '% · ' + (s.location === 'home' ? 'Home' : 'Outside') + '</div>' : '') +
         '<div class="actions">' +
@@ -2577,7 +2577,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.12';
+const APP_VERSION = '3.13';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
