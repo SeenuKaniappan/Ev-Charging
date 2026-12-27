@@ -1879,8 +1879,149 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
+
+// ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
+// NOT ACTIVE YET: no Play Console account/product exists, so payment cannot
+// run. BILLING_MODE stays 'test': every feature keeps working for testing and
+// no purchase can succeed or unlock anything. Switch to 'production' ONLY
+// after Play Billing purchase/restore/cancel/pending tests pass with licence
+// testers (see PAYMENT-READINESS.md). Never add a fake unlock path.
+const PREMIUM_PRODUCT_ID = 'premium_lifetime_150';
+const BILLING_MODE = 'test'; // 'test' | 'production'
+const ENTITLEMENT_KEY = 'evChargingLog.entitlement.v1';
+// Feature registry: what is free vs Premium (agreed 27 Dec 2026).
+// Backup/restore, entry, history and station finding are FREE on purpose:
+// data safety and basic use must never be paywalled.
+const FEATURE_ACCESS = {
+  chargingEntry: 'free', history: 'free', monthlyTotal: 'free',
+  backupRestore: 'free', findStations: 'free', vehicleSelect: 'free',
+  reportsChart: 'premium', petrolSavings: 'premium', costPerKmReport: 'premium',
+  providerReport: 'premium', homeVsOutside: 'premium', scanReceipt: 'premium',
+  exportDrive: 'premium', autoSyncDrive: 'premium',
+  multipleVehicles: 'premium', chargingReminder: 'premium', noAds: 'premium'
+};
+// Entitlement states: 'unknown' (not checked with Play yet), 'free',
+// 'premium', 'pending' (payment started, not completed - grants nothing).
+let entitlement = { state: 'unknown', productId: null, tokenHash: null, verifiedAt: null };
+(function loadEntitlementCache() {
+  // Cached entitlement is only a hint for fast UI. In production the app must
+  // re-query Play purchases on launch (queryEntitlement) and trust that, not
+  // this cache: a stored boolean alone would be trivially editable.
+  const cached = load(ENTITLEMENT_KEY, null,
+    (v) => !!v && typeof v === 'object' && typeof v.state === 'string');
+  if (cached && BILLING_MODE === 'production') entitlement = cached;
+})();
+function hashPurchaseToken(token) {
+  // Non-cryptographic fingerprint so the raw purchase token is never stored.
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  const str = String(token || '');
+  for (let i = 0; i < str.length; i++) {
+    h1 = Math.imul(h1 ^ str.charCodeAt(i), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + str.charCodeAt(i), 31) >>> 0;
+  }
+  return h1.toString(16) + '-' + h2.toString(16);
+}
+function canUseFeature(feature, mode, state) {
+  const access = FEATURE_ACCESS[feature];
+  if (!access || access === 'free') return true;
+  const m = mode || BILLING_MODE;
+  if (m !== 'production') return true; // test build: try everything, no lockout
+  return (state || entitlement.state) === 'premium';
+}
+function premiumGateNote(feature) {
+  if (FEATURE_ACCESS[feature] !== 'premium') return '';
+  return BILLING_MODE === 'production'
+    ? '⭐ Premium feature — unlock with Premium ₹150 lifetime.'
+    : '⭐ Premium feature — free to test in this test version.';
+}
+// Pure transition for a billing result from the native bridge. Only a
+// verified purchase for our product id WITH a purchase token grants Premium.
+// Pending grants nothing. Cancelled/failed never removes an existing Premium.
+function applyPurchaseResult(result, current) {
+  const cur = current || entitlement;
+  const r = result || {};
+  const keep = { state: cur.state, productId: cur.productId, tokenHash: cur.tokenHash, verifiedAt: cur.verifiedAt };
+  switch (r.status) {
+    case 'success':
+    case 'already_owned':
+    case 'restored':
+      if (r.productId === PREMIUM_PRODUCT_ID && r.purchaseToken) {
+        return { state: 'premium', productId: r.productId,
+          tokenHash: hashPurchaseToken(r.purchaseToken),
+          verifiedAt: new Date().toISOString(), message: 'Premium Active' };
+      }
+      return Object.assign(keep, { message: 'Purchase could not be verified. Premium not activated.' });
+    case 'pending':
+      if (cur.state === 'premium') return Object.assign(keep, { message: 'Premium Active' });
+      return { state: 'pending', productId: PREMIUM_PRODUCT_ID, tokenHash: null,
+        verifiedAt: null, message: 'Payment pending. Premium will activate when payment completes.' };
+    case 'cancelled':
+      return Object.assign(keep.state === 'premium' ? keep :
+        { state: 'free', productId: null, tokenHash: null, verifiedAt: null },
+        { message: 'Purchase cancelled. No money was taken.' });
+    case 'failed':
+      return Object.assign(keep.state === 'premium' ? keep :
+        { state: 'free', productId: null, tokenHash: null, verifiedAt: null },
+        { message: 'Payment failed. No money was taken. Please try again.' });
+    case 'not_owned':
+      return { state: 'free', productId: null, tokenHash: null, verifiedAt: new Date().toISOString(),
+        message: 'No Premium purchase found for this Google account.' };
+    case 'not_available':
+    default:
+      return Object.assign(keep, { message:
+        'Premium payment is not available yet. It will work through Google Play after the app is published. ' +
+        'In this test version, Premium features already in the app keep working for you to try.' });
+  }
+}
+function setEntitlement(next) {
+  entitlement = { state: next.state, productId: next.productId || null,
+    tokenHash: next.tokenHash || null, verifiedAt: next.verifiedAt || null };
+  if (BILLING_MODE === 'production') storageSet(ENTITLEMENT_KEY, JSON.stringify(entitlement));
+  renderPremiumState(next.message);
+}
+// Native bridge contract (Android): window.AndroidBilling.purchase(productId),
+// .restore(), .queryEntitlement() — each returns a JSON string immediately or
+// calls window.__evBillingCallback(jsonString) asynchronously. The current
+// Android stub always answers not_available; real Play Billing replaces it.
+window.__evBillingCallback = function (json) {
+  let result; try { result = JSON.parse(json); } catch (e) { result = { status: 'failed' }; }
+  setEntitlement(applyPurchaseResult(result));
+};
+function billingBridgeCall(method) {
+  const bridge = window.AndroidBilling;
+  if (!bridge || typeof bridge[method] !== 'function') {
+    setEntitlement(applyPurchaseResult({ status: 'not_available' }));
+    return;
+  }
+  $('premiumMessage').textContent = method === 'restore'
+    ? 'Checking your Google Play purchases…' : 'Connecting to Google Play…';
+  try {
+    const reply = bridge[method](PREMIUM_PRODUCT_ID);
+    if (typeof reply === 'string' && reply) window.__evBillingCallback(reply);
+    // Empty reply = async; native side will call __evBillingCallback.
+  } catch (e) { setEntitlement(applyPurchaseResult({ status: 'failed' })); }
+}
+function renderPremiumState(message) {
+  const btn = $('getPremiumBtn'), msg = $('premiumMessage'), status = $('premiumStatus');
+  if (!btn) return;
+  if (entitlement.state === 'premium') {
+    btn.textContent = '✅ Premium Active — Lifetime';
+    btn.disabled = true;
+    if (status) status.textContent = 'Premium Active. Thank you!';
+  } else if (entitlement.state === 'pending') {
+    btn.textContent = '⏳ Payment pending…';
+    if (status) status.textContent = 'Payment pending — Premium activates when payment completes.';
+  } else {
+    btn.textContent = '⭐ Get Premium — ₹150 Lifetime';
+    btn.disabled = false;
+    if (status) status.textContent = BILLING_MODE === 'production'
+      ? '' : 'Test version: Premium features are free to try. Payment starts after Play Store publish.';
+  }
+  if (message && msg) msg.textContent = message;
+}
+
 
 function togglePanel(btn, panel, onOpen) {
   const opening = panel.classList.contains('hidden');
@@ -1935,10 +2076,12 @@ $('premiumBanner').addEventListener('click', () =>
   togglePanel($('premiumBanner'), $('premiumSection'), renderPremiumReports));
 
 $('getPremiumBtn').addEventListener('click', () => {
-  $('premiumMessage').textContent =
-    'Premium is ₹150 one-time with lifetime validity. Payment will be through Google Play when the app is published. ' +
-    'In this test version, Premium features already in the app keep working for you to try.';
+  if (entitlement.state === 'premium') { renderPremiumState('Premium Active'); return; }
+  billingBridgeCall('purchase');
 });
+const restoreBtn = $('restorePremiumBtn');
+if (restoreBtn) restoreBtn.addEventListener('click', () => billingBridgeCall('restore'));
+renderPremiumState();
 
 function openFeedback() {
   showScreen('settings');
