@@ -21,7 +21,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '' };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15 };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -227,18 +227,59 @@ function durationMinutes(startTime, endTime) {
   if (mins < 0) mins += 24 * 60; // overnight charging
   return mins;
 }
-function calculate(startSoc, endSoc, location, tariffUsed, unitsOverride, totalCostOverride) {
-  const increase = endSoc - startSoc;
-  const units = unitsOverride != null && unitsOverride > 0
-    ? round2(unitsOverride)
-    : round2((increase / 100) * Number(settings.batteryKwh));
+function lossPctFor(location, chargeType, opts) {
+  if (opts && opts.lossPct != null && isFinite(Number(opts.lossPct))) return Number(opts.lossPct);
+  if (chargeType === 'DC') return Number(settings.chargingLossDcPct != null ? settings.chargingLossDcPct : 5);
+  if (chargeType === 'AC') return Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10);
+  // Not sure: home charging is normally AC; outside public charging is often DC.
+  return location === 'outside'
+    ? Number(settings.chargingLossDcPct != null ? settings.chargingLossDcPct : 5)
+    : Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10);
+}
+// Battery energy added != electricity consumed. Consumed is the actual
+// bill/meter units when entered; otherwise it is estimated from battery
+// energy added plus charging loss, and must be labelled as estimated.
+function calculate(startSoc, endSoc, location, tariffUsed, unitsOverride, totalCostOverride, opts) {
+  opts = opts || {};
+  const increase = round2(Number(endSoc) - Number(startSoc));
+  const capacity = opts.batteryKwh != null && Number(opts.batteryKwh) > 0
+    ? Number(opts.batteryKwh) : Number(settings.batteryKwh);
+  const batteryAddedKwh = round2((increase / 100) * capacity);
+  const lossPct = lossPctFor(location, opts.chargeType, opts);
+  const hasActualUnits = unitsOverride != null && Number(unitsOverride) > 0;
+  const consumedKwh = hasActualUnits
+    ? round2(Number(unitsOverride))
+    : round2(batteryAddedKwh * (1 + lossPct / 100));
+  const consumedEstimated = !hasActualUnits;
   const tariff = tariffUsed != null ? Number(tariffUsed) : tariffFor(location);
-  const cost = totalCostOverride != null && totalCostOverride >= 0
-    ? round2(totalCostOverride)
-    : round2(units * tariff);
+  const cost = totalCostOverride != null && Number(totalCostOverride) >= 0
+    ? round2(Number(totalCostOverride))
+    : round2(consumedKwh * tariff);
   const costPerPercent = increase > 0 ? round2(cost / increase) : 0;
-  const pricePerKwh = units > 0 ? round2(cost / units) : 0;
-  return { increase, units, cost, costPerPercent, tariff, pricePerKwh };
+  const pricePerKwh = consumedKwh > 0 ? round2(cost / consumedKwh) : 0;
+  return { increase, batteryAddedKwh, consumedKwh, consumedEstimated, lossPct,
+    batteryKwh: capacity, units: consumedKwh, cost, costPerPercent, tariff, pricePerKwh };
+}
+// Energy view of a saved session, including legacy sessions saved before
+// v3.6 (no snapshot): battery added is derived, consumed is the stored
+// unitsKwh, and it is treated as estimated unless actual units were entered.
+function sessionEnergy(s) {
+  const finished = s && s.endSoc != null && s.endTime;
+  if (!finished) return { batteryAddedKwh: null, consumedKwh: null, consumedEstimated: false };
+  const increase = Number(s.endSoc) - Number(s.startSoc);
+  let batteryAdded = s.batteryAddedKwh != null && isFinite(Number(s.batteryAddedKwh))
+    ? Number(s.batteryAddedKwh) : null;
+  if (batteryAdded == null && increase > 0) {
+    const cap = s.batteryKwhSnapshot != null && Number(s.batteryKwhSnapshot) > 0
+      ? Number(s.batteryKwhSnapshot) : Number(settings.batteryKwh);
+    if (cap > 0) batteryAdded = round2((increase / 100) * cap);
+  }
+  const consumed = s.consumedKwh != null && isFinite(Number(s.consumedKwh))
+    ? Number(s.consumedKwh)
+    : (s.unitsKwh != null && isFinite(Number(s.unitsKwh)) ? Number(s.unitsKwh) : null);
+  const estimated = s.consumedEstimated != null ? !!s.consumedEstimated
+    : !(s.unitsOverride != null && Number(s.unitsOverride) > 0);
+  return { batteryAddedKwh: batteryAdded, consumedKwh: consumed, consumedEstimated: estimated };
 }
 function providerLabel(s) {
   if (!s || !s.provider) return '';
@@ -306,28 +347,57 @@ function readForm() {
     longitude: pickedLng
   };
 }
+function isValidDateStr(d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false;
+  const dt = new Date(d + 'T00:00:00');
+  return !isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === d;
+}
+function isValidTimeStr(t) {
+  if (!/^\d{2}:\d{2}$/.test(t || '')) return false;
+  const [h, m] = t.split(':').map(Number);
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
 function validate(v) {
-  if (!v.date) return 'Please choose a date.';
-  if (!v.startTime) return 'Please enter the start time.';
-  if (v.startSoc == null || v.startSoc < 0 || v.startSoc > 100) return 'Start battery % must be between 0 and 100.';
+  if (!v.date || !isValidDateStr(v.date)) return 'Please choose a valid date.';
+  if (!v.startTime || !isValidTimeStr(v.startTime)) return 'Please enter a valid start time.';
+  if (v.endTime && !isValidTimeStr(v.endTime)) return 'Please enter a valid end time.';
+  if (v.startSoc == null || !isFinite(v.startSoc) || v.startSoc < 0 || v.startSoc > 100) return 'Start battery % must be a number between 0 and 100.';
   if ((v.endTime && v.endSoc == null) || (!v.endTime && v.endSoc != null)) {
     return 'Enter both end time and end battery %, or leave both blank if still charging.';
   }
-  if (v.endSoc != null && (v.endSoc < 0 || v.endSoc > 100)) return 'End battery % must be between 0 and 100.';
-  if (v.endSoc != null && v.endSoc < v.startSoc) return 'End battery % cannot be less than start battery %.';
-  if (v.odometerKm != null && (isNaN(v.odometerKm) || v.odometerKm < 0)) return 'Odometer must be 0 or more.';
-  if (v.unitsOverride != null && (isNaN(v.unitsOverride) || v.unitsOverride <= 0)) return 'Actual units must be more than 0, or leave it blank.';
-  if (v.totalCostOverride != null && (isNaN(v.totalCostOverride) || v.totalCostOverride < 0)) return 'Total cost paid must be 0 or more, or leave it blank.';
+  if (v.endSoc != null && (!isFinite(v.endSoc) || v.endSoc < 0 || v.endSoc > 100)) return 'End battery % must be a number between 0 and 100.';
+  if (v.endSoc != null && v.endSoc <= v.startSoc) return 'End battery % must be more than start battery %.';
+  if (!isFinite(Number(settings.batteryKwh)) || Number(settings.batteryKwh) <= 0) return 'Battery capacity in Settings must be more than 0 kWh.';
+  const tariff = tariffFor(v.location);
+  if (!isFinite(tariff) || tariff < 0) return 'Tariff in Settings must be 0 or more.';
+  if (v.odometerKm != null && (!isFinite(v.odometerKm) || v.odometerKm < 0)) return 'Odometer must be 0 or more.';
+  if (v.unitsOverride != null && (!isFinite(v.unitsOverride) || v.unitsOverride <= 0)) return 'Actual units must be more than 0, or leave it blank.';
+  if (v.totalCostOverride != null && (!isFinite(v.totalCostOverride) || v.totalCostOverride < 0)) return 'Total cost paid must be 0 or more, or leave it blank.';
   return null;
 }
 function buildSession(v, existing) {
   const finished = v.endSoc != null && v.endTime;
-  // Snapshot the tariff: keep the saved tariff when editing a finished session,
-  // so changing Settings never changes an already-saved entry's cost.
   const tariffUsed = finished
     ? (existing && existing.tariffUsed != null && existing.location === v.location ? existing.tariffUsed : tariffFor(v.location))
     : null;
-  const calc = finished ? calculate(v.startSoc, v.endSoc, v.location, tariffUsed, v.unitsOverride, v.totalCostOverride) : null;
+  // Snapshot vehicle/capacity/loss so later Settings changes never
+  // recalculate this session. Legacy sessions (pre-v3.6, no snapshot)
+  // keep their original numbers: capacity is derived from stored units
+  // where possible and loss defaults to 0 for them on edit.
+  const legacy = !!(existing && existing.batteryKwhSnapshot == null && existing.costInr != null);
+  let capacity = existing && existing.batteryKwhSnapshot != null && Number(existing.batteryKwhSnapshot) > 0
+    ? Number(existing.batteryKwhSnapshot) : null;
+  if (capacity == null && legacy && existing.unitsOverride == null &&
+      existing.endSoc > existing.startSoc && existing.unitsKwh > 0) {
+    capacity = round2(existing.unitsKwh / ((existing.endSoc - existing.startSoc) / 100));
+  }
+  if (capacity == null || !(capacity > 0)) capacity = Number(settings.batteryKwh);
+  const lossPct = existing && existing.chargingLossPct != null && isFinite(Number(existing.chargingLossPct))
+    ? Number(existing.chargingLossPct)
+    : (legacy ? 0 : lossPctFor(v.location, v.chargeType, null));
+  const calc = finished ? calculate(v.startSoc, v.endSoc, v.location, tariffUsed,
+    v.unitsOverride, v.totalCostOverride,
+    { batteryKwh: capacity, lossPct: lossPct, chargeType: v.chargeType }) : null;
   return {
     id: existing ? existing.id : Date.now(),
     date: v.date,
@@ -337,7 +407,16 @@ function buildSession(v, existing) {
     endSoc: v.endSoc,
     location: v.location,
     tariffUsed: tariffUsed,
-    unitsKwh: calc ? calc.units : null,
+    batteryKwhSnapshot: capacity,
+    vehicleNameSnapshot: existing && existing.vehicleNameSnapshot
+      ? existing.vehicleNameSnapshot : (settings.carName || settings.carModel || ''),
+    vehicleTypeSnapshot: existing && existing.vehicleTypeSnapshot
+      ? existing.vehicleTypeSnapshot : (settings.vehicleType || 'car'),
+    chargingLossPct: lossPct,
+    batteryAddedKwh: calc ? calc.batteryAddedKwh : null,
+    consumedKwh: calc ? calc.consumedKwh : null,
+    consumedEstimated: calc ? calc.consumedEstimated : null,
+    unitsKwh: calc ? calc.consumedKwh : null,
     costInr: calc ? calc.cost : null,
     durationMin: finished ? durationMinutes(v.startTime, v.endTime) : null,
     provider: v.provider || null,
@@ -358,18 +437,22 @@ function buildSession(v, existing) {
 function updatePreview() {
   const v = readForm();
   const box = $('preview');
-  if (v.startSoc == null || v.endSoc == null) {
+  if (v.startSoc == null || v.endSoc == null || !isFinite(v.startSoc) || !isFinite(v.endSoc)) {
     box.textContent = 'Still charging? Save with start details only, then finish it later.';
     return;
   }
-  if (v.endSoc < v.startSoc) {
-    box.textContent = 'End battery % cannot be less than start battery %.';
+  if (v.endSoc <= v.startSoc) {
+    box.textContent = 'End battery % must be more than start battery %.';
     return;
   }
-  const c = calculate(v.startSoc, v.endSoc, v.location, null, v.unitsOverride, v.totalCostOverride);
+  const c = calculate(v.startSoc, v.endSoc, v.location, null, v.unitsOverride, v.totalCostOverride,
+    { chargeType: v.chargeType });
   const dur = durationMinutes(v.startTime, v.endTime);
-  box.textContent = '+' + c.increase + '% · ' + fmtNum(c.units) + ' units · ' + fmtMoney(c.cost) +
+  box.textContent = '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
+    ' · Electricity ' + (c.consumedEstimated ? 'used (estimated) ' : 'used (actual) ') +
+    fmtNum(c.consumedKwh) + ' kWh used · ' + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
+    (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
     (dur != null ? ' · ' + fmtDuration(dur) : '');
 }
 
@@ -402,7 +485,7 @@ function renderFinish() {
       if (!s) return;
       if (!endTime || endSocRaw === '') { msg.textContent = 'Enter end time and end battery %.'; return; }
       const endSoc = Number(endSocRaw);
-      if (endSoc < s.startSoc || endSoc > 100) { msg.textContent = 'End battery % must be between ' + s.startSoc + ' and 100.'; return; }
+      if (!isFinite(endSoc) || endSoc <= s.startSoc || endSoc > 100) { msg.textContent = 'End battery % must be more than ' + s.startSoc + ' and up to 100.'; return; }
       const updated = buildSession(
         { date: s.date, startTime: s.startTime, endTime: endTime, startSoc: s.startSoc, endSoc: endSoc, location: s.location,
           provider: s.provider || null, providerOther: s.providerOther || '', chargeType: s.chargeType || null,
@@ -411,7 +494,7 @@ function renderFinish() {
           unitsOverride: s.unitsOverride != null ? s.unitsOverride : null,
           totalCostOverride: s.totalCostOverride != null ? s.totalCostOverride : null,
           latitude: s.latitude != null ? s.latitude : null, longitude: s.longitude != null ? s.longitude : null },
-        null
+        s
       );
       updated.id = s.id;
       sessions = sessions.map((x) => (x.id === id ? updated : x));
@@ -419,36 +502,43 @@ function renderFinish() {
       scheduleDriveAutoSync();
       renderAll();
       $('formMessage').textContent = 'Session finished: +' + (endSoc - s.startSoc) + '% · ' +
-        fmtNum(updated.unitsKwh) + ' units · ' + fmtMoney(updated.costInr) + '.';
+        fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.';
     });
   });
 }
 
-function monthKm(rows) {
-  const chrono = rows.slice().sort((a, b) =>
-    ((a.date || '') + (a.startTime || '')).localeCompare((b.date || '') + (b.startTime || '')));
-  let prev = null, km = 0, readings = 0;
-  chrono.forEach((s) => {
-    const odo = s.odometerKm != null && s.odometerKm !== '' ? Number(s.odometerKm) : null;
-    if (odo != null && odo > 0) {
-      readings++;
-      if (prev != null && odo > prev) km += odo - prev;
-      if (prev == null || odo > prev) prev = odo;
-    }
+function periodTotals(rows) {
+  const odoMap = odometerStats();
+  let km = 0, costForKm = 0;
+  rows.forEach((s) => {
+    const os = odoMap[s.id];
+    if (os && os.kmDriven > 0) { km += os.kmDriven; costForKm += (s.costInr || 0); }
   });
-  return readings >= 2 && km > 0 ? km : null;
-}
-function monthTotals(year, month) {
-  const key = monthKey(year, month);
-  const rows = sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null);
   return {
     cost: round2(rows.reduce((a, s) => a + s.costInr, 0)),
-    units: round2(rows.reduce((a, s) => a + (s.unitsKwh || 0), 0)),
+    units: round2(rows.reduce((a, s) => a + (sessionEnergy(s).consumedKwh || 0), 0)),
+    batteryAdded: round2(rows.reduce((a, s) => a + (sessionEnergy(s).batteryAddedKwh || 0), 0)),
+    anyEstimated: rows.some((s) => sessionEnergy(s).consumedEstimated),
     count: rows.length,
     home: round2(rows.filter((s) => s.location === 'home').reduce((a, s) => a + s.costInr, 0)),
     outside: round2(rows.filter((s) => s.location === 'outside').reduce((a, s) => a + s.costInr, 0)),
-    km: monthKm(rows)
+    km: km > 0 ? km : null,
+    costForKm: round2(costForKm),
+    costPerKm: km > 0 ? round2(costForKm / km) : null
   };
+}
+function monthTotals(year, month) {
+  const key = monthKey(year, month);
+  return periodTotals(sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null));
+}
+function yearTotals(year) {
+  return periodTotals(sessions.filter((s) => s.date && s.date.startsWith(String(year) + '-') && s.costInr != null));
+}
+function petrolSavings(km, evCost) {
+  const price = Number(settings.petrolPriceInr) > 0 ? Number(settings.petrolPriceInr) : 105;
+  const mileage = Number(settings.petrolMileageKmL) > 0 ? Number(settings.petrolMileageKmL) : 15;
+  const petrolCost = round2((km / mileage) * price);
+  return { petrolCost, saved: round2(petrolCost - evCost), price, mileage };
 }
 function renderSummary() {
   $('monthLabel').textContent = monthName(viewYear, viewMonth);
@@ -456,7 +546,7 @@ function renderSummary() {
   $('statCost').textContent = fmtMoney(t.cost);
   $('heroCost').textContent = fmtMoney(t.cost);
   $('heroMonth').textContent = monthName(viewYear, viewMonth).toUpperCase() + ' TOTAL COST';
-  $('heroMeta').textContent = fmtNum(t.units) + ' units · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
+  $('heroMeta').textContent = fmtNum(t.units) + ' kWh used' + (t.anyEstimated ? ' (estimated)' : '') + ' · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
     (t.km != null ? ' · ' + t.km.toLocaleString('en-IN') + ' km' : '');
   $('statUnits').textContent = fmtNum(t.units) + ' kWh';
   $('statSessions').textContent = String(t.count);
@@ -464,28 +554,32 @@ function renderSummary() {
   $('statHome').textContent = fmtMoney(t.home);
   $('statOutside').textContent = fmtMoney(t.outside);
   $('statKm').textContent = t.km != null ? t.km.toLocaleString('en-IN') + ' km' : '—';
-  const cpk = t.km != null && t.km > 0 ? fmtMoney(round2(t.cost / t.km)) + '/km' : '—';
+  const cpk = t.costPerKm != null ? fmtMoney(t.costPerKm) + '/km' : '—';
   $('statCostPerKm').textContent = cpk;
   $('reportCostPerKm').textContent = cpk;
   // Savings estimate only when odometer distance is known; assumption stated.
   if (t.km != null && t.km > 0) {
-    const petrolCost = (t.km / 15) * 105;
-    const saved = round2(petrolCost - t.cost);
+    const ps = petrolSavings(t.km, t.costForKm);
+    const petrolCost = ps.petrolCost;
+    const saved = ps.saved;
     $('savingsValue').textContent = saved > 0 ? '₹' + Math.round(saved).toLocaleString('en-IN') + ' saved' : '—';
     $('savingsNote').textContent = 'Estimate for ' + monthName(viewYear, viewMonth) + ': ' +
-      t.km.toLocaleString('en-IN') + ' km. Petrol estimate ₹105/litre at 15 km/litre = ₹' +
-      Math.round(petrolCost).toLocaleString('en-IN') + ' vs your EV cost ' + fmtMoney(t.cost) + '.';
+      t.km.toLocaleString('en-IN') + ' km. Petrol estimate ₹' + fmtNum(ps.price) + '/litre at ' + fmtNum(ps.mileage) + ' km/litre = ₹' +
+      Math.round(petrolCost).toLocaleString('en-IN') + ' vs your EV cost ' + fmtMoney(t.costForKm) + ' for those km.';
   } else {
     $('savingsValue').textContent = 'Add odometer readings';
     $('savingsNote').textContent = 'Add odometer km in charging entries to see your estimated petrol savings here.';
   }
-  const done = sessions.filter((x) => x.costInr != null && x.unitsKwh > 0);
+  const yt = yearTotals(viewYear);
+  if ($('reportYearTotal')) $('reportYearTotal').textContent =
+    fmtMoney(yt.cost) + ' · ' + fmtNum(yt.units) + ' kWh used · ' + yt.count + ' sessions (' + viewYear + ')';
+  const done = sessions.filter((x) => x.costInr != null && sessionEnergy(x).consumedKwh > 0);
   if (done.length) {
     const byP = {};
     done.forEach((x) => {
       const n = providerLabel(x) || (x.location === 'home' ? 'Home' : 'Outside');
       if (!byP[n]) byP[n] = { cost: 0, units: 0 };
-      byP[n].cost += x.costInr; byP[n].units += x.unitsKwh;
+      byP[n].cost += x.costInr; byP[n].units += sessionEnergy(x).consumedKwh;
     });
     const best = Object.keys(byP).map((n) => ({ n, per: byP[n].cost / byP[n].units }))
       .sort((a, b) => a.per - b.per)[0];
@@ -501,7 +595,7 @@ function renderSummary() {
     const h = Math.max(4, Math.round((x.mt.cost / max) * 100));
     const mon = x.d.toLocaleString('en-IN', { month: 'short' });
     const title = monthName(x.d.getFullYear(), x.d.getMonth()) + ': ' + fmtMoney(x.mt.cost) +
-      ' · ' + fmtNum(x.mt.units) + ' units · ' + x.mt.count + ' sessions';
+      ' · ' + fmtNum(x.mt.units) + ' kWh used · ' + x.mt.count + ' sessions';
     return '<div class="chart-col' + (idx === 5 ? ' current' : '') + '" title="' + title + '">' +
       '<em>' + (x.mt.cost ? '₹' + Math.round(x.mt.cost).toLocaleString('en-IN') : '₹0') + '</em>' +
       '<div class="chart-bar" style="height:' + h + '%"></div><small>' + mon + '</small></div>';
@@ -521,7 +615,8 @@ function renderHistory() {
     const finished = s.endSoc != null && s.endTime;
     const increase = finished && s.startSoc != null ? s.endSoc - s.startSoc : null;
     const costPerPercent = finished && increase > 0 && isFinite(s.costInr) ? round2(s.costInr / increase) : null;
-    const pricePerKwh = finished && s.unitsKwh > 0 && isFinite(s.costInr) ? round2(s.costInr / s.unitsKwh) : null;
+    const energy = sessionEnergy(s);
+    const pricePerKwh = finished && energy.consumedKwh > 0 && isFinite(s.costInr) ? round2(s.costInr / energy.consumedKwh) : null;
     const prov = providerLabel(s);
     const startPlace = s.locationName || prov || '';
     const startSub = 'Charging started' + (startPlace ? ' · ' + esc(startPlace) : '');
@@ -530,6 +625,10 @@ function renderHistory() {
         (s.durationMin != null ? ' · ' + fmtDuration(s.durationMin) : '')
       : 'Charging in progress · finish this session from the panel at the top';
     const extraBits = [];
+    if (finished && energy.batteryAddedKwh != null) extraBits.push('Battery added ' + fmtNum(energy.batteryAddedKwh) + ' kWh');
+    if (finished) extraBits.push(energy.consumedEstimated
+      ? 'electricity used is estimated' + (s.chargingLossPct != null ? ' (incl. ' + fmtNum(Number(s.chargingLossPct)) + '% loss)' : '')
+      : 'actual units from bill/meter');
     if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType + ' charger');
     if (costPerPercent != null) extraBits.push(fmtMoney(costPerPercent) + ' per %');
     if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid' : 'tariff ' + fmtMoney(s.tariffUsed) + '/unit');
@@ -564,8 +663,8 @@ function renderHistory() {
       '<div class="session-stats">' +
         '<div class="session-stat"><small>COST</small><strong>' +
           (finished && isFinite(s.costInr) ? fmtMoney(s.costInr) : '—') + '</strong></div>' +
-        '<div class="session-stat"><small>UNITS</small><strong>' +
-          (finished && isFinite(s.unitsKwh) ? fmtNum(s.unitsKwh) : '—') + '</strong></div>' +
+        '<div class="session-stat"><small>USED kWh</small><strong>' +
+          (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + (energy.consumedEstimated ? ' est.' : '') : '—') + '</strong></div>' +
         '<div class="session-stat"><small>RATE</small><strong>' +
           (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/kWh' : '—') + '</strong></div>' +
       '</div>' +
@@ -689,7 +788,7 @@ $('sessionForm').addEventListener('submit', (e) => {
     resetForm();
     renderAll();
     $('formMessage').textContent = finished
-      ? 'Session saved: +' + (s.endSoc - s.startSoc) + '% · ' + fmtNum(s.unitsKwh) + ' units · ' + fmtMoney(s.costInr) + '.'
+      ? 'Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + fmtMoney(s.costInr) + '.'
       : 'Charging started. Finish it later from the panel at the top.';
   }
 });
@@ -919,6 +1018,10 @@ function fillSettings() {
   $('homeTariff').value = settings.homeTariff;
   $('outsideTariff').value = settings.outsideTariff;
   $('chargerKw').value = settings.chargerKw;
+  if ($('chargingLossAcPct')) $('chargingLossAcPct').value = settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10;
+  if ($('chargingLossDcPct')) $('chargingLossDcPct').value = settings.chargingLossDcPct != null ? settings.chargingLossDcPct : 5;
+  if ($('petrolPriceInr')) $('petrolPriceInr').value = settings.petrolPriceInr != null ? settings.petrolPriceInr : 105;
+  if ($('petrolMileageKmL')) $('petrolMileageKmL').value = settings.petrolMileageKmL != null ? settings.petrolMileageKmL : 15;
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
   syncCarFields();
 }
@@ -949,23 +1052,39 @@ $('settingsForm').addEventListener('submit', (e) => {
     $('settingsMessage').textContent = 'Please select a model for the chosen brand, or keep your current vehicle.';
     return;
   }
+  const battery = Number($('batteryKwh').value);
+  const homeT = Number($('homeTariff').value);
+  const outsideT = Number($('outsideTariff').value);
+  const lossAc = $('chargingLossAcPct') ? Number($('chargingLossAcPct').value) : 10;
+  const lossDc = $('chargingLossDcPct') ? Number($('chargingLossDcPct').value) : 5;
+  const petrolPrice = $('petrolPriceInr') ? Number($('petrolPriceInr').value) : 105;
+  const petrolMileage = $('petrolMileageKmL') ? Number($('petrolMileageKmL').value) : 15;
+  if (!isFinite(battery) || battery <= 0) { $('settingsMessage').textContent = 'Battery capacity must be more than 0 kWh.'; return; }
+  if (!isFinite(homeT) || homeT < 0 || !isFinite(outsideT) || outsideT < 0) { $('settingsMessage').textContent = 'Tariffs must be 0 or more.'; return; }
+  if (!isFinite(lossAc) || lossAc < 0 || lossAc > 50 || !isFinite(lossDc) || lossDc < 0 || lossDc > 50) { $('settingsMessage').textContent = 'Charging loss must be between 0% and 50%.'; return; }
+  if (!isFinite(petrolPrice) || petrolPrice <= 0 || !isFinite(petrolMileage) || petrolMileage <= 0) { $('settingsMessage').textContent = 'Petrol price and mileage must be more than 0.'; return; }
   const customName = $('customCarName').value.trim();
-  settings = {
+  settings = Object.assign({}, settings, {
     vehicleType: $('vehicleType').value || settings.vehicleType || 'car',
-    batteryKwh: Number($('batteryKwh').value) || DEFAULT_SETTINGS.batteryKwh,
-    homeTariff: Number($('homeTariff').value) || 0,
-    outsideTariff: Number($('outsideTariff').value) || 0,
+    batteryKwh: battery,
+    homeTariff: homeT,
+    outsideTariff: outsideT,
     chargerKw: Number($('chargerKw').value) || 0,
     meterReading: $('meterReading').value,
+    chargingLossAcPct: lossAc,
+    chargingLossDcPct: lossDc,
+    petrolPriceInr: petrolPrice,
+    petrolMileageKmL: petrolMileage,
     carModel: selectedModel,
     customCarName: selectedModel === CUSTOM_MODEL ? customName : (settings.customCarName || ''),
     carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel
-  };
+  });
   syncCarFields();
   saveAll();
   scheduleDriveAutoSync();
   $('settingsMessage').textContent = 'Settings saved. Already-saved sessions keep their original cost.';
   updatePreview();
+  renderSummary();
 });
 
 function setupFirstRun() {
@@ -1760,7 +1879,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.5';
+const APP_VERSION = '3.6';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
@@ -1776,7 +1895,7 @@ function togglePanel(btn, panel, onOpen) {
 
 function renderPremiumReports() {
   const box = $('premiumReports');
-  const done = sessions.filter((s) => s.costInr != null && s.unitsKwh > 0);
+  const done = sessions.filter((s) => s.costInr != null && sessionEnergy(s).consumedKwh > 0);
   if (!done.length) {
     box.innerHTML = 'Add charging sessions and your <strong>provider-wise report</strong> and ' +
       '<strong>Home vs Outside comparison</strong> will appear here from your own data.';
@@ -1787,7 +1906,7 @@ function renderPremiumReports() {
     const name = providerLabel(s) || (s.location === 'home' ? 'Home' : 'Outside');
     if (!byProvider[name]) byProvider[name] = { cost: 0, units: 0, count: 0 };
     byProvider[name].cost += s.costInr;
-    byProvider[name].units += s.unitsKwh;
+    byProvider[name].units += sessionEnergy(s).consumedKwh;
     byProvider[name].count++;
   });
   const providers = Object.keys(byProvider).map((name) => {
@@ -1797,18 +1916,18 @@ function renderPremiumReports() {
   const split = (loc) => {
     const rows = done.filter((s) => s.location === loc);
     const cost = round2(rows.reduce((a, s) => a + s.costInr, 0));
-    const units = round2(rows.reduce((a, s) => a + s.unitsKwh, 0));
+    const units = round2(rows.reduce((a, s) => a + sessionEnergy(s).consumedKwh, 0));
     return { cost, units, count: rows.length, perKwh: units > 0 ? round2(cost / units) : null };
   };
   const home = split('home'), outside = split('outside');
   const line = (label, v) => v.count
-    ? label + ': <strong>' + fmtMoney(v.cost) + '</strong> · ' + fmtNum(v.units) + ' kWh · ' +
+    ? label + ': <strong>' + fmtMoney(v.cost) + '</strong> · ' + fmtNum(v.units) + ' kWh used · ' +
       v.count + ' sessions · ' + fmtMoney(v.perKwh) + '/kWh'
     : label + ': no sessions yet';
   box.innerHTML =
     '<strong>🏷️ Provider-wise cost</strong> (cheapest first)<ul>' +
     providers.map((p) => '<li>' + esc(p.name) + ' — <strong>' + fmtMoney(p.perKwh) + '/kWh</strong> · ' +
-      fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' kWh · ' + p.count + ' sessions</li>').join('') +
+      fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' kWh used · ' + p.count + ' sessions</li>').join('') +
     '</ul><strong>🏠 Home vs Outside</strong><br>' + line('Home', home) + '<br>' + line('Outside', outside);
 }
 
@@ -1916,7 +2035,10 @@ function buildSessionsCsv(rows) {
     'Duration (min)', 'Odometer (km)', 'Km Since Last Charge', 'Cost per Km (INR)',
     'Location Name', 'Latitude', 'Longitude', 'Charged to Full',
     'Actual Units Override (kWh)', 'Actual Total Cost Override (INR)',
-    'Note', 'Session ID', 'Updated At'
+    'Note', 'Session ID', 'Updated At',
+    'Battery Energy Added (kWh)', 'Electricity Consumed (kWh)',
+    'Consumed Is Estimated', 'Battery Capacity Snapshot (kWh)',
+    'Vehicle Snapshot', 'Charging Loss %'
   ];
   const odoMap = odometerStats();
   const chrono = rows.slice().sort((a, b) =>
@@ -1938,7 +2060,7 @@ function buildSessionsCsv(rows) {
       increase,
       s.unitsKwh,
       s.costInr,
-      finished && s.unitsKwh > 0 && s.costInr != null ? round2(s.costInr / s.unitsKwh) : null,
+      finished && sessionEnergy(s).consumedKwh > 0 && s.costInr != null ? round2(s.costInr / sessionEnergy(s).consumedKwh) : null,
       finished && increase > 0 && s.costInr != null ? round2(s.costInr / increase) : null,
       s.tariffUsed,
       s.durationMin,
@@ -1953,7 +2075,13 @@ function buildSessionsCsv(rows) {
       s.totalCostOverride,
       s.note || '',
       s.id,
-      s.updatedAt ? new Date(s.updatedAt).toISOString() : ''
+      s.updatedAt ? new Date(s.updatedAt).toISOString() : '',
+      sessionEnergy(s).batteryAddedKwh,
+      sessionEnergy(s).consumedKwh,
+      finished ? (sessionEnergy(s).consumedEstimated ? 'Yes' : 'No') : '',
+      s.batteryKwhSnapshot != null ? s.batteryKwhSnapshot : '',
+      s.vehicleNameSnapshot || '',
+      s.chargingLossPct != null ? s.chargingLossPct : ''
     ].map(csvCell).join(','));
   });
   // BOM so Excel shows special characters correctly; CRLF line endings.
@@ -2133,6 +2261,13 @@ function sanitizeBackupSession(raw) {
     chargedToFull: !!raw.chargedToFull,
     note: str(raw.note, 500),
     locationName: str(raw.locationName, 200),
+    batteryKwhSnapshot: num(raw.batteryKwhSnapshot),
+    vehicleNameSnapshot: str(raw.vehicleNameSnapshot, 120),
+    vehicleTypeSnapshot: str(raw.vehicleTypeSnapshot, 20),
+    chargingLossPct: num(raw.chargingLossPct),
+    batteryAddedKwh: num(raw.batteryAddedKwh),
+    consumedKwh: num(raw.consumedKwh),
+    consumedEstimated: raw.consumedEstimated == null ? null : !!raw.consumedEstimated,
     unitsOverride: num(raw.unitsOverride),
     totalCostOverride: num(raw.totalCostOverride),
     latitude: num(raw.latitude),
@@ -2148,6 +2283,10 @@ function sanitizeBackupSettings(raw) {
   out.homeTariff = num(raw.homeTariff, DEFAULT_SETTINGS.homeTariff);
   out.outsideTariff = num(raw.outsideTariff, DEFAULT_SETTINGS.outsideTariff);
   out.chargerKw = num(raw.chargerKw, DEFAULT_SETTINGS.chargerKw);
+  out.chargingLossAcPct = Math.min(50, num(raw.chargingLossAcPct, DEFAULT_SETTINGS.chargingLossAcPct));
+  out.chargingLossDcPct = Math.min(50, num(raw.chargingLossDcPct, DEFAULT_SETTINGS.chargingLossDcPct));
+  out.petrolPriceInr = num(raw.petrolPriceInr, DEFAULT_SETTINGS.petrolPriceInr) || DEFAULT_SETTINGS.petrolPriceInr;
+  out.petrolMileageKmL = num(raw.petrolMileageKmL, DEFAULT_SETTINGS.petrolMileageKmL) || DEFAULT_SETTINGS.petrolMileageKmL;
   out.meterReading = raw.meterReading == null ? '' : String(raw.meterReading).slice(0, 30);
   out.vehicleType = VEHICLE_MODELS[raw.vehicleType] ? raw.vehicleType : 'car';
   out.carModel = String(raw.carModel || DEFAULT_SETTINGS.carModel).slice(0, 120);

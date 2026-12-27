@@ -82,7 +82,7 @@
       <button type="button" id="homeStationsBtn" class="ghost-btn">📍 Find Charging Stations</button>
     </div>
     <div class="stats">
-      <div><span>Units</span><strong id="statUnits">0 kWh</strong></div>
+      <div><span>Electricity used</span><strong id="statUnits">0 kWh</strong></div>
       <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
       <div><span>🏠 Home</span><strong id="statHome">₹0</strong></div>
       <div><span>🔌 Outside</span><strong id="statOutside">₹0</strong></div>
@@ -102,7 +102,7 @@
 <div class="screen" id="screen-add" data-screen="add">
   <section class="card">
     <h2 id="formTitle">Add Charging</h2>
-    <p class="hint">Simple fields first. Units and cost calculate automatically.</p>
+    <p class="hint">Simple fields first. Battery energy added and electricity used calculate automatically. Electricity used is estimated with charging loss unless you enter actual bill units.</p>
     <div class="field-label">Vehicle</div>
     <div class="chips vehicle-chips" role="group" aria-label="Vehicle type">
       <button type="button" class="chip" data-vehicle-chip="car">🚗 Car</button>
@@ -183,14 +183,14 @@
           <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
           <p id="mapMessage" class="message" role="status"></p>
           <div class="grid2">
-            <label>Actual units (kWh, optional)
+            <label>Actual electricity used (kWh, optional)
               <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
             </label>
             <label>Total cost paid (₹, optional)
               <input type="number" id="totalCostOverride" min="0" step="0.01" inputmode="decimal" placeholder="Actual amount paid">
             </label>
           </div>
-          <p class="hint">Leave units / total cost blank to calculate automatically from battery % and tariff.</p>
+          <p class="hint">Leave actual electricity / total cost blank to estimate automatically from battery % + charging loss (Settings) and tariff. Enter bill/meter units for exact cost.</p>
           <label>Note (optional)
             <input type="text" id="note" placeholder="e.g. Chennai trip" autocomplete="off">
           </label>
@@ -242,6 +242,7 @@
     <div class="stats">
       <div><span>Cheapest charging</span><strong id="reportCheapest">—</strong></div>
       <div><span>Avg cost / km</span><strong id="reportCostPerKm">—</strong></div>
+      <div><span>Year total</span><strong id="reportYearTotal">—</strong></div>
     </div>
   </section>
   <button type="button" id="premiumBanner" class="premium-banner" aria-expanded="false" aria-controls="premiumSection">
@@ -398,6 +399,24 @@
           <input type="number" id="outsideTariff" min="0" step="0.01" inputmode="decimal" required>
         </label>
       </div>
+      <div class="grid2">
+        <label>Charging loss — AC / home (%)
+          <input type="number" id="chargingLossAcPct" min="0" max="50" step="0.5" inputmode="decimal" required>
+        </label>
+        <label>Charging loss — DC fast (%)
+          <input type="number" id="chargingLossDcPct" min="0" max="50" step="0.5" inputmode="decimal" required>
+        </label>
+      </div>
+      <p class="hint">Electricity used is estimated as battery energy added + this loss, unless you enter actual bill/meter units in a charging entry. Default: AC 10%, DC 5%.</p>
+      <div class="grid2">
+        <label>Petrol price (₹/litre)
+          <input type="number" id="petrolPriceInr" min="0" step="0.5" inputmode="decimal" required>
+        </label>
+        <label>Petrol car mileage (km/litre)
+          <input type="number" id="petrolMileageKmL" min="0" step="0.5" inputmode="decimal" required>
+        </label>
+      </div>
+      <p class="hint">Used only for the Savings vs petrol estimate. Default: ₹105/litre, 15 km/litre.</p>
       <label>Meter reading (kWh, optional)
         <input type="number" id="meterReading" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
       </label>
