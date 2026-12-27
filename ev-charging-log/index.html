@@ -19,23 +19,30 @@
 <section id="firstRun" class="first-run hidden" aria-live="polite">
   <div class="first-run-card">
     <div class="hero-icon" aria-hidden="true"><img src="icon.svg" alt=""></div>
-    <h1>Select your car</h1>
-    <p class="hint">Choose your EV model first. Battery capacity will fill automatically. You can change it later in Settings.</p>
-    <label>Search brand or car model
-      <input type="search" id="firstCarSearch" placeholder="Type brand or model, e.g. Tata, Nexon, Tesla" autocomplete="off">
+    <h1>Select your vehicle</h1>
+    <p class="hint">Choose vehicle type and model first. Battery capacity will fill automatically. You can change it later in Settings.</p>
+    <label>Vehicle type
+      <select id="firstVehicleType">
+        <option value="car">Car</option>
+        <option value="scooter">Scooter</option>
+        <option value="bike">Bike (motorcycle)</option>
+      </select>
     </label>
-    <div id="firstCarSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Car suggestions"></div>
-    <label>Car brand
+    <label>Search brand or model
+      <input type="search" id="firstCarSearch" placeholder="Type brand or model, e.g. Ola, Ather, Nexon" autocomplete="off">
+    </label>
+    <div id="firstCarSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Vehicle suggestions"></div>
+    <label>Brand
       <select id="firstCarBrand"></select>
     </label>
-    <label>Car model
+    <label>Model
       <select id="firstCarModel"></select>
     </label>
-    <label id="firstCustomWrap" class="hidden">Your car name
-      <input type="text" id="firstCustomCarName" placeholder="e.g. My EV car" autocomplete="off">
+    <label id="firstCustomWrap" class="hidden">Your vehicle name
+      <input type="text" id="firstCustomCarName" placeholder="e.g. My EV scooter" autocomplete="off">
     </label>
     <label>Battery capacity (kWh)
-      <input type="number" id="firstBatteryKwh" min="1" step="0.1" inputmode="decimal" placeholder="45">
+      <input type="number" id="firstBatteryKwh" min="0.1" step="0.01" inputmode="decimal" placeholder="45">
     </label>
     <button type="button" id="firstContinueBtn" class="primary first-continue">Continue</button>
     <p id="firstMessage" class="message" role="status"></p>
@@ -75,7 +82,7 @@
       <li>🛣️ Cost per km report <span class="feat-tag">In app</span></li>
       <li>📤 Export to Google Drive (CSV / Excel) <span class="feat-tag">In app</span></li>
       <li>🔄 Auto Sync to Google Drive — every session updates automatically <span class="feat-tag">In app</span></li>
-      <li>🚗 Multiple cars <span class="feat-tag soon">Coming soon</span></li>
+      <li>🚗 Multiple vehicles <span class="feat-tag soon">Coming soon</span></li>
       <li>🔔 Charging reminder <span class="feat-tag soon">Coming soon</span></li>
       <li>🏷️ Provider-wise cost report — which provider is cheapest <span class="feat-tag">In app</span></li>
       <li>🏠 Home vs Outside comparison <span class="feat-tag">In app</span></li>
@@ -284,23 +291,30 @@
     <h2>⚙️ Settings</h2>
     <p class="hint">Set these once. Changing tariff does not change the cost of sessions already saved.</p>
     <form id="settingsForm">
-      <label>Search brand or car model
-        <input type="search" id="carSearch" placeholder="Type brand or model, e.g. Tata, Nexon, Tesla" autocomplete="off">
+      <label>Vehicle type
+        <select id="vehicleType">
+          <option value="car">Car</option>
+          <option value="scooter">Scooter</option>
+          <option value="bike">Bike (motorcycle)</option>
+        </select>
       </label>
-      <div id="carSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Car suggestions"></div>
-      <label>Car brand
+      <label>Search brand or model
+        <input type="search" id="carSearch" placeholder="Type brand or model, e.g. Ola, Ather, Nexon" autocomplete="off">
+      </label>
+      <div id="carSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Vehicle suggestions"></div>
+      <label>Brand
         <select id="carBrand"></select>
       </label>
-      <label>Car model
+      <label>Model
         <select id="carModel"></select>
       </label>
-      <label id="customCarWrap" class="hidden">Your car name
-        <input type="text" id="customCarName" placeholder="e.g. My EV car" autocomplete="off">
+      <label id="customCarWrap" class="hidden">Your vehicle name
+        <input type="text" id="customCarName" placeholder="e.g. My EV scooter" autocomplete="off">
       </label>
       <p class="hint" id="carHint">Selecting a model fills the battery capacity automatically.</p>
       <div class="grid2">
         <label>Battery capacity (kWh)
-          <input type="number" id="batteryKwh" min="1" step="0.1" inputmode="decimal" required>
+          <input type="number" id="batteryKwh" min="0.1" step="0.01" inputmode="decimal" required>
         </label>
         <label>Charger power (kW)
           <input type="number" id="chargerKw" min="0" step="0.1" inputmode="decimal" required>

@@ -1,6 +1,6 @@
 {
   "background_color": "#eef6f2",
-  "description": "Track EV charging sessions with simple entry and automatic cost calculation.",
+  "description": "Track EV car, scooter and bike charging sessions with simple entry and automatic cost calculation.",
   "display": "standalone",
   "icons": [
     {
@@ -10,10 +10,10 @@
       "type": "image/svg+xml"
     }
   ],
-  "name": "Tata Nexon EV 45 KW Charging logs",
+  "name": "EV Charging Log",
   "orientation": "portrait",
   "scope": ".",
-  "short_name": "Nexon EV Logs",
+  "short_name": "EV Charging",
   "start_url": ".",
   "theme_color": "#07805c"
 }

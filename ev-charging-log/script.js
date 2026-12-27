@@ -20,7 +20,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '' };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '' };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -58,6 +58,51 @@ const EV_MODELS = [
   ['Porsche', [['Porsche Taycan 93.4', 93.4]]],
   ['Jaguar', [['Jaguar I-Pace 90', 90]]]
 ];
+
+// EV scooters sold in India: [brand, [[model name, battery kWh], ...]]
+// Battery figures are commonly published nominal pack sizes; variants listed separately.
+const SCOOTER_MODELS = [
+  ['Ola Electric', [['Ola S1 Pro 4', 4], ['Ola S1 Pro+ 5.2', 5.2], ['Ola S1 Air 3', 3], ['Ola S1 X 2', 2], ['Ola S1 X 3', 3], ['Ola S1 X 4', 4]]],
+  ['Ather', [['Ather 450X 3.7', 3.7], ['Ather 450S 2.9', 2.9], ['Ather Rizta S 2.9', 2.9], ['Ather Rizta Z 3.7', 3.7]]],
+  ['TVS', [['TVS iQube 2.2', 2.2], ['TVS iQube 3.1', 3.1], ['TVS iQube S 3.5', 3.5], ['TVS iQube ST 3.5', 3.5], ['TVS iQube ST 5.3', 5.3], ['TVS X 4.4', 4.4], ['TVS Orbiter 3.1', 3.1]]],
+  ['Bajaj', [['Bajaj Chetak C2501 2.5', 2.5], ['Bajaj Chetak 3001 3', 3], ['Bajaj Chetak 3202 3.2', 3.2], ['Bajaj Chetak 3501 3.5', 3.5], ['Bajaj Chetak 3502 3.5', 3.5]]],
+  ['Hero Vida', [['Hero Vida V1 Plus 3.44', 3.44], ['Hero Vida V1 Pro 3.94', 3.94], ['Hero Vida VX2 Go 2.2', 2.2], ['Hero Vida VX2 Plus 3.4', 3.4], ['Hero Vida VX2 Plus 4.4', 4.4]]],
+  ['Ampere', [['Ampere Magnus EX 2.3', 2.3], ['Ampere Magnus G Max 3', 3], ['Ampere Primus 3', 3], ['Ampere Nexus 3', 3], ['Ampere Nexus ST 3.5', 3.5], ['Ampere Zeal EX 2.3', 2.3], ['Ampere Reo 1.44', 1.44]]],
+  ['Okinawa', [['Okinawa PraisePro 2.08', 2.08], ['Okinawa iPraise+ 3.6', 3.6], ['Okinawa Okhi-90 3.6', 3.6]]],
+  ['Pure EV', [['Pure EV ePluto 7G 1.8', 1.8], ['Pure EV ePluto 7G Max 3.5', 3.5], ['Pure EV eTrance Neo 3', 3]]],
+  ['Simple Energy', [['Simple One 5', 5], ['Simple Dot One 3.7', 3.7]]],
+  ['River', [['River Indie 4', 4]]],
+  ['Bounce', [['Bounce Infinity E1 1.9', 1.9]]],
+  ['Honda', [['Honda Activa e: 3', 3]]],
+  ['Suzuki', [['Suzuki e-Access 3.07', 3.07]]],
+  ['EeVe', [['EeVe Soul 2.16', 2.16]]],
+  ['Lectrix', [['Lectrix LXS 2.3', 2.3], ['Lectrix SX25 1.3', 1.3]]],
+  ['BattRE', [['BattRE One 1.44', 1.44], ['BattRE Storie 3.1', 3.1]]],
+  ['Komaki', [['Komaki Venice Eco 3', 3], ['Komaki Venice Ultra 3.6', 3.6], ['Komaki SE 3', 3], ['Komaki LY 3.6', 3.6]]],
+  ['BGauss', [['BGauss D15 3.2', 3.2]]]
+];
+// EV bikes / motorcycles sold in India.
+const BIKE_MODELS = [
+  ['Ola Electric', [['Ola Roadster X 2.5', 2.5], ['Ola Roadster X 3.5', 3.5], ['Ola Roadster X 4.5', 4.5], ['Ola Roadster X+ 4.5', 4.5], ['Ola Roadster X+ 9.1', 9.1], ['Ola Roadster 4.5', 4.5], ['Ola Roadster 6', 6]]],
+  ['Revolt', [['Revolt RV1 2.2', 2.2], ['Revolt RV1+ 3.24', 3.24], ['Revolt RV400 3.24', 3.24], ['Revolt RV BlazeX 3.24', 3.24], ['Revolt RVX 3.24', 3.24]]],
+  ['Ultraviolette', [['Ultraviolette F77 Mach 2 7.1', 7.1], ['Ultraviolette F77 Mach 2 Recon 10.3', 10.3], ['Ultraviolette F77 SuperStreet 7.1', 7.1], ['Ultraviolette X-47 7.5', 7.5], ['Ultraviolette X-47 11', 11]]],
+  ['Matter', [['Matter Aera 5000 5', 5], ['Matter Aera 5000+ 5', 5]]],
+  ['Tork', [['Tork Kratos 4', 4], ['Tork Kratos R 4', 4]]],
+  ['Oben', [['Oben Rorr EZ Sigma 3.4', 3.4], ['Oben Rorr EZ Sigma 4.4', 4.4], ['Oben Rorr EVO 3.4', 3.4]]],
+  ['Raptee', [['Raptee T30 5.4', 5.4]]],
+  ['Pure EV', [['Pure EV ecoDryft 3', 3], ['Pure EV ecoDryft 350 3.5', 3.5], ['Pure EV eTryst 350 3.5', 3.5]]],
+  ['Komaki', [['Komaki Ranger 4', 4], ['Komaki MX16 Pro 5', 5]]],
+  ['Royal Enfield', [['Royal Enfield Flying Flea C6 3.91', 3.91]]]
+];
+const VEHICLE_MODELS = { car: EV_MODELS, scooter: SCOOTER_MODELS, bike: BIKE_MODELS };
+const VEHICLE_LABELS = { car: 'Car', scooter: 'Scooter', bike: 'Bike' };
+function modelsForType(type) { return VEHICLE_MODELS[type] || EV_MODELS; }
+function typeOfModel(name) {
+  for (const type of Object.keys(VEHICLE_MODELS)) {
+    for (const [, models] of VEHICLE_MODELS[type]) if (models.some(([n]) => n === name)) return type;
+  }
+  return null;
+}
 const CUSTOM_MODEL = '__custom__';
 const PROVIDERS = ['Home', 'Tata Power EZ Charge', 'Statiq', 'ChargeZone', 'Zeon Charging', 'Jio-bp Pulse', 'BPCL', 'IOCL', 'HPCL', 'Kazam', 'Relux Electric', 'Shell Recharge', 'Ather Grid', 'Tesla', 'ChargePoint', 'Ionity', 'Other'];
 let chargeType = 'AC';
@@ -70,8 +115,10 @@ const LOCATIONS_KEY = 'evChargingLog.locations.v1';
 let savedLocations = load(LOCATIONS_KEY, []);
 if (!Array.isArray(savedLocations)) savedLocations = [];
 function modelKwh(name) {
-  for (const [, models] of EV_MODELS) {
-    for (const [n, kwh] of models) if (n === name) return kwh;
+  for (const type of Object.keys(VEHICLE_MODELS)) {
+    for (const [, models] of VEHICLE_MODELS[type]) {
+      for (const [n, kwh] of models) if (n === name) return kwh;
+    }
   }
   return null;
 }
@@ -88,6 +135,9 @@ if (!savedSettings.carModel && !savedSettings.carName) {
   } else {
     settings.carModel = CUSTOM_MODEL; settings.carName = 'Custom / Other'; settings.customCarName = '';
   }
+}
+if (!settings.vehicleType || !VEHICLE_MODELS[settings.vehicleType]) {
+  settings.vehicleType = typeOfModel(settings.carModel) || 'car';
 }
 let editingId = null;
 const now = new Date();
@@ -551,17 +601,18 @@ $('nextMonth').addEventListener('click', () => {
 });
 
 const CUSTOM_BRAND = '__custom_brand__';
-function allBrands() { return EV_MODELS.map(([brand]) => brand).sort((a, b) => a.localeCompare(b)); }
-function brandOfModel(name) {
-  for (const [brand, models] of EV_MODELS) if (models.some(([n]) => n === name)) return brand;
+function allBrands(type) { return modelsForType(type).map(([brand]) => brand).sort((a, b) => a.localeCompare(b)); }
+function brandOfModel(name, type) {
+  const lists = type ? [modelsForType(type)] : Object.values(VEHICLE_MODELS);
+  for (const list of lists) for (const [brand, models] of list) if (models.some(([n]) => n === name)) return brand;
   return null;
 }
-function buildBrandOptions(sel) {
+function buildBrandOptions(sel, type) {
   sel.innerHTML = '';
   const ph = document.createElement('option');
   ph.value = ''; ph.textContent = 'Select brand';
   sel.appendChild(ph);
-  allBrands().forEach((brand) => {
+  allBrands(type).forEach((brand) => {
     const opt = document.createElement('option');
     opt.value = brand; opt.textContent = brand;
     sel.appendChild(opt);
@@ -570,16 +621,17 @@ function buildBrandOptions(sel) {
   custom.value = CUSTOM_BRAND; custom.textContent = 'Custom / Other';
   sel.appendChild(custom);
 }
-function buildCarOptions(sel, withPlaceholder, brandFilter) {
+function buildCarOptions(sel, withPlaceholder, brandFilter, type) {
   sel.innerHTML = '';
   const ph = document.createElement('option');
   ph.value = '';
   ph.textContent = brandFilter && brandFilter !== CUSTOM_BRAND
-    ? 'Select ' + brandFilter + ' model' : 'Select your car model';
+    ? 'Select ' + brandFilter + ' model' : 'Select your ' + (VEHICLE_LABELS[type] || 'vehicle').toLowerCase() + ' model';
   sel.appendChild(ph);
+  const list = modelsForType(type);
   const groups = brandFilter && brandFilter !== CUSTOM_BRAND
-    ? EV_MODELS.filter(([brand]) => brand === brandFilter)
-    : [...EV_MODELS].sort((a, b) => a[0].localeCompare(b[0]));
+    ? list.filter(([brand]) => brand === brandFilter)
+    : [...list].sort((a, b) => a[0].localeCompare(b[0]));
   groups.forEach(([brand, models]) => {
     const group = document.createElement('optgroup');
     group.label = brand;
@@ -593,49 +645,51 @@ function buildCarOptions(sel, withPlaceholder, brandFilter) {
   });
   const custom = document.createElement('option');
   custom.value = CUSTOM_MODEL;
-  custom.textContent = 'Custom / Other (type your car name)';
+  custom.textContent = 'Custom / Other (type your vehicle name)';
   sel.appendChild(custom);
 }
 // Shared brand + model + auto-suggest picker (first-run and Settings).
 // onSelect(modelValue) fires when a model (or Custom) is chosen.
 function setupCarPicker(ids, onSelect) {
   const search = $(ids.search), brandSel = $(ids.brand), modelSel = $(ids.model), sugg = $(ids.suggestions);
-  buildBrandOptions(brandSel);
-  buildCarOptions(modelSel, true, '');
+  const typeSel = ids.type ? $(ids.type) : null;
+  let currentType = (typeSel && typeSel.value) || 'car';
+  buildBrandOptions(brandSel, currentType);
+  buildCarOptions(modelSel, true, '', currentType);
 
   function hideSuggestions() { sugg.classList.add('hidden'); sugg.innerHTML = ''; }
   function chooseBrand(brand) {
     brandSel.value = brand;
     if (brand === CUSTOM_BRAND) {
-      buildCarOptions(modelSel, true, '');
+      buildCarOptions(modelSel, true, '', currentType);
       modelSel.value = CUSTOM_MODEL;
-      onSelect(CUSTOM_MODEL);
+      onSelect(CUSTOM_MODEL, currentType);
     } else {
-      buildCarOptions(modelSel, true, brand);
+      buildCarOptions(modelSel, true, brand, currentType);
       modelSel.value = '';
     }
     hideSuggestions();
   }
   function chooseModel(name) {
-    const brand = brandOfModel(name);
+    const brand = brandOfModel(name, currentType);
     if (brand) brandSel.value = brand;
-    buildCarOptions(modelSel, true, brand || '');
+    buildCarOptions(modelSel, true, brand || '', currentType);
     modelSel.value = name;
     search.value = name;
     hideSuggestions();
-    onSelect(name);
+    onSelect(name, currentType);
   }
   function renderSuggestions() {
     const q = search.value.trim().toLowerCase();
     if (!q) { hideSuggestions(); return; }
     const items = [];
-    allBrands().forEach((brand) => {
+    allBrands(currentType).forEach((brand) => {
       if (brand.toLowerCase().includes(q)) {
-        const count = EV_MODELS.find(([b]) => b === brand)[1].length;
+        const count = modelsForType(currentType).find(([b]) => b === brand)[1].length;
         items.push({ type: 'brand', value: brand, label: brand, meta: count + (count === 1 ? ' model' : ' models') });
       }
     });
-    EV_MODELS.forEach(([brand, models]) => models.forEach(([name, kwh]) => {
+    modelsForType(currentType).forEach(([brand, models]) => models.forEach(([name, kwh]) => {
       if (name.toLowerCase().includes(q) || brand.toLowerCase().includes(q)) {
         items.push({ type: 'model', value: name, label: name, meta: kwh + ' kWh' });
       }
@@ -679,27 +733,41 @@ function setupCarPicker(ids, onSelect) {
   modelSel.addEventListener('change', () => {
     const value = modelSel.value;
     if (!value) return;
-    if (value === CUSTOM_MODEL) { brandSel.value = CUSTOM_BRAND; onSelect(CUSTOM_MODEL); return; }
-    const brand = brandOfModel(value);
+    if (value === CUSTOM_MODEL) { brandSel.value = CUSTOM_BRAND; onSelect(CUSTOM_MODEL, currentType); return; }
+    const brand = brandOfModel(value, currentType);
     if (brand) brandSel.value = brand;
     search.value = value;
-    onSelect(value);
+    onSelect(value, currentType);
+  });
+  if (typeSel) typeSel.addEventListener('change', () => {
+    currentType = typeSel.value || 'car';
+    search.value = '';
+    buildBrandOptions(brandSel, currentType);
+    buildCarOptions(modelSel, true, '', currentType);
+    brandSel.value = '';
+    modelSel.value = '';
+    hideSuggestions();
+    if (ids.onTypeChange) ids.onTypeChange(currentType);
   });
   return {
+    getType() { return currentType; },
     // Pre-fill from a saved model name (or CUSTOM_MODEL) without firing onSelect.
-    setValue(modelValue) {
-      buildBrandOptions(brandSel);
+    setValue(modelValue, type) {
+      if (type && VEHICLE_MODELS[type]) currentType = type;
+      else if (modelValue && modelValue !== CUSTOM_MODEL && typeOfModel(modelValue)) currentType = typeOfModel(modelValue);
+      if (typeSel) typeSel.value = currentType;
+      buildBrandOptions(brandSel, currentType);
       if (modelValue === CUSTOM_MODEL) {
         brandSel.value = CUSTOM_BRAND;
-        buildCarOptions(modelSel, true, '');
+        buildCarOptions(modelSel, true, '', currentType);
         modelSel.value = CUSTOM_MODEL;
-      } else if (modelValue && brandOfModel(modelValue)) {
-        brandSel.value = brandOfModel(modelValue);
-        buildCarOptions(modelSel, true, brandSel.value);
+      } else if (modelValue && brandOfModel(modelValue, currentType)) {
+        brandSel.value = brandOfModel(modelValue, currentType);
+        buildCarOptions(modelSel, true, brandSel.value, currentType);
         modelSel.value = modelValue;
       } else {
         brandSel.value = '';
-        buildCarOptions(modelSel, true, '');
+        buildCarOptions(modelSel, true, '', currentType);
         modelSel.value = '';
       }
     },
@@ -713,7 +781,7 @@ function renderCarLine() {
 let settingsPicker = null;
 function syncCarFields() {
   const isCustom = settings.carModel === CUSTOM_MODEL;
-  if (settingsPicker) settingsPicker.setValue(isCustom ? CUSTOM_MODEL : settings.carModel);
+  if (settingsPicker) settingsPicker.setValue(isCustom ? CUSTOM_MODEL : settings.carModel, settings.vehicleType);
   $('customCarWrap').classList.toggle('hidden', !isCustom);
   $('customCarName').value = settings.customCarName || '';
   renderCarLine();
@@ -721,8 +789,9 @@ function syncCarFields() {
 function fillSettings() {
   if (!settingsPicker) {
     settingsPicker = setupCarPicker(
-      { search: 'carSearch', brand: 'carBrand', model: 'carModel', suggestions: 'carSuggestions' },
-      (value) => {
+      { search: 'carSearch', brand: 'carBrand', model: 'carModel', suggestions: 'carSuggestions', type: 'vehicleType', onTypeChange: () => { $('settingsMessage').textContent = 'Vehicle type changed. Now select brand and model, then Save Settings.'; } },
+      (value, type) => {
+        settings.vehicleType = type || settings.vehicleType;
         if (value === CUSTOM_MODEL) {
           settings.carModel = CUSTOM_MODEL;
           settings.customCarName = $('customCarName').value.trim();
@@ -737,7 +806,7 @@ function fillSettings() {
         saveAll();
         syncCarFields();
         updatePreview();
-        $('settingsMessage').textContent = 'Car saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
+        $('settingsMessage').textContent = 'Vehicle saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
       });
   }
   $('batteryKwh').value = settings.batteryKwh;
@@ -764,18 +833,19 @@ $('batteryKwh').addEventListener('change', () => {
     settings.batteryKwh = typed;
     saveAll();
     syncCarFields();
-    $('settingsMessage').textContent = 'Battery size changed, so this is now a Custom car. You can edit the car name above.';
+    $('settingsMessage').textContent = 'Battery size changed, so this is now a Custom vehicle. You can edit the vehicle name above.';
   }
 });
 $('settingsForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const selectedModel = $('carModel').value || settings.carModel;
   if (!$('carModel').value) {
-    $('settingsMessage').textContent = 'Please select a car model for the chosen brand, or keep your current car.';
+    $('settingsMessage').textContent = 'Please select a model for the chosen brand, or keep your current vehicle.';
     return;
   }
   const customName = $('customCarName').value.trim();
   settings = {
+    vehicleType: $('vehicleType').value || settings.vehicleType || 'car',
     batteryKwh: Number($('batteryKwh').value) || DEFAULT_SETTINGS.batteryKwh,
     homeTariff: Number($('homeTariff').value) || 0,
     outsideTariff: Number($('outsideTariff').value) || 0,
@@ -796,19 +866,19 @@ function setupFirstRun() {
   document.body.classList.add('first-run-active');
   $('firstRun').classList.remove('hidden');
   const picker = setupCarPicker(
-    { search: 'firstCarSearch', brand: 'firstCarBrand', model: 'firstCarModel', suggestions: 'firstCarSuggestions' },
-    (value) => {
+    { search: 'firstCarSearch', brand: 'firstCarBrand', model: 'firstCarModel', suggestions: 'firstCarSuggestions', type: 'firstVehicleType', onTypeChange: () => { $('firstBatteryKwh').value = ''; $('firstMessage').textContent = ''; } },
+    (value, type) => { settings.vehicleType = type || 'car';
       $('firstCustomWrap').classList.toggle('hidden', value !== CUSTOM_MODEL);
       if (value && value !== CUSTOM_MODEL) $('firstBatteryKwh').value = modelKwh(value);
       $('firstMessage').textContent = '';
     });
-  picker.setValue('');
+  picker.setValue('', 'car');
   $('firstContinueBtn').addEventListener('click', () => {
     const value = $('firstCarModel').value;
     const kwh = Number($('firstBatteryKwh').value);
-    if (!value) { $('firstMessage').textContent = 'Please select your car model.'; return; }
+    if (!value) { $('firstMessage').textContent = 'Please select your vehicle model.'; return; }
     if (value === CUSTOM_MODEL && !$('firstCustomCarName').value.trim()) {
-      $('firstMessage').textContent = 'Please type your car name.'; return;
+      $('firstMessage').textContent = 'Please type your vehicle name.'; return;
     }
     if (!kwh || kwh <= 0) { $('firstMessage').textContent = 'Please enter battery capacity in kWh.'; return; }
     if (value === CUSTOM_MODEL) {
@@ -824,6 +894,7 @@ function setupFirstRun() {
       settings.carName = value;
       settings.customCarName = '';
     }
+    settings.vehicleType = $('firstVehicleType').value || 'car';
     settings.batteryKwh = kwh;
     const saved = saveAll();
     // Always enter the app, even if saving or a render step fails.
@@ -1237,7 +1308,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
@@ -1328,7 +1399,7 @@ function feedbackText() {
     'Type: ' + $('fbType').value,
     'Rating: ' + (fbRating ? fbRating + ' / 5 stars' : 'Not given'),
     'Name: ' + (name || 'Not given'),
-    'Car: ' + (settings.carName || settings.carModel || 'Not set'),
+    'Vehicle: ' + (settings.carName || settings.carModel || 'Not set') + ' (' + (VEHICLE_LABELS[settings.vehicleType] || 'Car') + ')',
     'App version: ' + APP_VERSION,
     '',
     $('fbMessage').value.trim()
