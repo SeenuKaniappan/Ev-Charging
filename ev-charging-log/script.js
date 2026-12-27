@@ -120,8 +120,24 @@ let pickedLng = null;
 // show NaN, or inject HTML. Valid records are preserved as-is.
 function isValidDateStr(d) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return false;
-  const dt = new Date(d + 'T00:00:00');
-  return !isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === d;
+  // Compare calendar components in UTC. Parsing local midnight and then
+  // calling toISOString() shifts the date back a day in timezones ahead of
+  // UTC (for example IST), which wrongly rejected every valid local date.
+  const parts = d.split('-').map(Number);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  return dt.getUTCFullYear() === parts[0] &&
+    dt.getUTCMonth() === parts[1] - 1 &&
+    dt.getUTCDate() === parts[2];
+}
+function localDateStr(d) {
+  d = d || new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+    '-' + String(d.getDate()).padStart(2, '0');
+}
+function localTimeStr(d) {
+  d = d || new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' +
+    String(d.getMinutes()).padStart(2, '0');
 }
 function isValidTimeStr(t) {
   if (!/^\d{2}:\d{2}$/.test(t || '')) return false;
@@ -555,7 +571,7 @@ function updatePreview() {
   const dur = durationMinutes(v.startTime, v.endTime);
   box.textContent = '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
     ' · Electricity ' + (c.consumedEstimated ? 'used (estimated) ' : 'used (actual) ') +
-    fmtNum(c.consumedKwh) + ' kWh used · ' + fmtMoney(c.cost) +
+    fmtNum(c.consumedKwh) + ' kWh · ' + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
     (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
     (dur != null ? ' · ' + fmtDuration(dur) : '');
@@ -803,8 +819,9 @@ function renderAll() { renderFinish(); renderSummary(); renderHistory(); updateP
 
 function resetForm() {
   const d = new Date();
-  $('date').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  $('startTime').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  $('date').value = localDateStr(d);
+  $('startTime').value = localTimeStr(d);
+  clearFieldErrors();
   $('endTime').value = '';
   $('startSoc').value = '';
   $('endSoc').value = '';
@@ -871,11 +888,41 @@ function cancelEdit() {
   updatePreview();
 }
 
+function ensureAddDefaults() {
+  // A fresh Add form should never be blocked by an empty date/start time.
+  // Do not overwrite an edit, or values the user deliberately entered.
+  if (editingId != null) return;
+  const d = new Date();
+  if (!$('date').value || !isValidDateStr($('date').value)) $('date').value = localDateStr(d);
+  if (!$('startTime').value || !isValidTimeStr($('startTime').value)) $('startTime').value = localTimeStr(d);
+}
+function clearFieldErrors() {
+  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc'].forEach((id) => {
+    const el = $(id);
+    if (el) { el.classList.remove('field-error'); el.removeAttribute('aria-invalid'); }
+  });
+}
+function showFormError(err) {
+  clearFieldErrors();
+  $('formMessage').textContent = err;
+  const fieldId = /date/i.test(err) ? 'date'
+    : /start time/i.test(err) ? 'startTime'
+    : /end time/i.test(err) ? 'endTime'
+    : /end battery/i.test(err) ? 'endSoc'
+    : /start battery/i.test(err) ? 'startSoc' : null;
+  if (!fieldId) return;
+  const el = $(fieldId);
+  el.classList.add('field-error');
+  el.setAttribute('aria-invalid', 'true');
+  try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+}
 $('sessionForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const v = readForm();
   const err = validate(v);
-  if (err) { $('formMessage').textContent = err; return; }
+  if (err) { showFormError(err); return; }
+  clearFieldErrors();
   if (v.locationName) rememberLocation(v.locationName);
   if (editingId != null) {
     const existing = sessions.find((x) => x.id === editingId);
@@ -2051,7 +2098,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
@@ -2983,6 +3030,7 @@ function showScreen(name) {
   document.querySelectorAll('[data-nav]').forEach((btn) =>
     btn.classList.toggle('active', btn.getAttribute('data-nav') === name));
   window.scrollTo({ top: 0 });
+  if (name === 'add') { try { ensureAddDefaults(); updatePreview(); } catch (e) {} }
   if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
   if (name === 'settings') { try { fillSettings(); } catch (e) {} }
   if (name === 'stations' && stationState && stationState.center) {
