@@ -1355,7 +1355,7 @@ function stationConnectors(tags) {
 }
 function stationClass(tags, connectors) {
   const t = tags || {};
-  const car = connectors.some((c) => ['CCS', 'Type 2', 'CHAdeMO', 'Tesla', 'CCS1', 'GB/T', 'Bharat DC'].includes(c)) ||
+  const car = connectors.some((c) => ['CCS', 'CCS2', 'Type 2', 'CHAdeMO', 'Tesla', 'CCS1', 'GB/T', 'Bharat DC'].includes(c)) ||
     t.motorcar === 'yes' || t.car === 'yes';
   const two = connectors.some((c) => ['Socket (15A)', 'Type 3', 'Bharat AC', 'Battery swap', 'CEE socket'].includes(c)) ||
     t.motorcycle === 'yes' || t.moped === 'yes' || t.bicycle === 'yes';
@@ -1388,6 +1388,7 @@ function parseStation(el, center) {
 // Sources checked 2026-12-27: ecogears.in/ev-charging-station/kanchipuram,
 // zeoncharging.com, tatapower.com, atherenergy.com, evbazaar.com, evtron.in,
 // hindustanpetroleum.com, wattsupcharge.com (search listings with exact coordinates).
+// Zeon Hotel Saravana Bhavan Karai: zeoncharging.com listing, 2 x CCS2 up to 120kW DC, open 24 hours.
 const CURATED_STATIONS = [
   { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'] },
   { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, Sheikpet North St, Kanchipuram', lat: 12.833608, lng: 79.706874, connectors: [] },
@@ -1396,13 +1397,13 @@ const CURATED_STATIONS = [
   { name: 'Ather Grid Charging Station', operator: 'Ather Grid', address: 'No 62, Kanchipuram Railway Station Rd, Kanchipuram', lat: 12.847741, lng: 79.705293, connectors: ['Socket (15A)'] },
   { name: 'HP e-Charge Charging Station', operator: 'HPCL', address: 'Vandavasi Rd, Kanchipuram', lat: 12.807608, lng: 79.683322, connectors: [] },
   { name: 'Tata Power Charging Station - Enathur', operator: 'Tata Power', address: 'No. 2, RB Grand Residency, Bengaluru-Chennai Hwy, next to Saravana Bhavan, Enathur 631561', lat: 12.872522, lng: 79.735625, connectors: ['CCS'] },
-  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Karai, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: [] },
-  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: [] },
+  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Bengaluru-Chennai Highway NH45, Karai/Enathur, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: ['CCS2'], capacity: 2, hours: 'Open 24 hours' },
+  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: ['Type 2'], hours: 'Open 24 hours' },
   { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, Kanchipuram', lat: 12.870665, lng: 79.723524, connectors: [] }
 ];
 function curatedNear(lat, lng, radiusKm) {
   return CURATED_STATIONS.map((c) => Object.assign({}, c, {
-    id: 'listed/' + c.name, listed: true, capacity: '', fee: '', hours: '',
+    id: 'listed/' + c.name, listed: true, capacity: c.capacity || '', fee: c.fee || '', hours: c.hours || '',
     distanceKm: haversineKm(lat, lng, c.lat, c.lng),
     cls: stationClass({}, c.connectors)
   })).filter((c) => c.distanceKm <= radiusKm);
@@ -1678,7 +1679,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
