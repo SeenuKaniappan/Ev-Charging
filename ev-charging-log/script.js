@@ -1582,39 +1582,46 @@ function parseStation(el, center) {
 }
 
 // Curated listed stations near Kanchipuram (OSM data is sparse there).
-// Sources checked 2026-12-27: ecogears.in/ev-charging-station/kanchipuram,
-// zeoncharging.com, tatapower.com, atherenergy.com, evbazaar.com, evtron.in,
-// hindustanpetroleum.com, wattsupcharge.com (search listings with exact coordinates).
-// Zeon Hotel Saravana Bhavan Karai: zeoncharging.com listing, 2 x CCS2 up to 120kW DC, open 24 hours.
-// Connector audit 2026-12-27: Sripal Socket (electricpe.com), EVtron MM Legacy Type2 (electricpe.com),
-// Wattsup Type 2 7.4kW 24/7 + Zeon Regency Type 2 7.4kW (ecogears.in). EV Bazaar + HP e-Charge
-// Vandavasi Rd connector not sourced in listings checked - left blank, do not guess.
+// Priority 4 verification 2026-12-27 (see STATION-DATA.md for source table):
+// status 'confirmed' = operator's own current listing shows the station;
+// status 'listed' = found in listings only, not confirmed operational.
+// Unknown fields stay blank - never guess connector/power/hours.
+// Corrections 2026-12-27: Zeon Regency Type 2 up to 22 kW (was 7.4), 1 point,
+// open 24 hours, guests only (zeoncharging.com). Tata Power Enathur CCS2
+// (was CCS); power reports conflict (7 / 25 / 30 kW) so power left blank.
+// Ather Grid connector LEV (was Socket 15A). EV Bazaar full address added.
+// Sripal listed open 24 hours. EVtron MM Legacy full address added; hotel
+// site now mentions Relux partnership, connector not re-confirmed.
+// Hotel Shri Ramanaas Melambi intentionally NOT added (Seenu, 2026-12-27).
 const CURATED_STATIONS = [
-  { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'], power: '7.4 kW' },
-  { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, Sheikpet North St, Kanchipuram', lat: 12.833608, lng: 79.706874, connectors: [], hours: '9 AM - 8 PM' },
-  { name: 'EV Scooter Charging Point', operator: '', address: '14/29, Kottai Kollai Subbarayar Street, Kanchipuram', lat: 12.829890, lng: 79.709769, connectors: ['Socket (15A)'] },
-  { name: 'Electric Vehicle Charging Station - Sripal Charger', operator: 'Sripal Charger', address: 'MDR666, Gem, Kanchipuram', lat: 12.823263, lng: 79.692992, connectors: ['Socket'] },
-  { name: 'Ather Grid Charging Station', operator: 'Ather Grid', address: 'No 62, Kanchipuram Railway Station Rd, Kanchipuram', lat: 12.847741, lng: 79.705293, connectors: ['Socket (15A)'] },
-  { name: 'HP e-Charge Charging Station', operator: 'HPCL', address: 'Vandavasi Rd, Kanchipuram', lat: 12.807608, lng: 79.683322, connectors: [] },
-  { name: 'Tata Power Charging Station - Enathur', operator: 'Tata Power', address: 'No. 2, RB Grand Residency, Bengaluru-Chennai Hwy, next to Saravana Bhavan, Enathur 631561', lat: 12.872522, lng: 79.735625, connectors: ['CCS'] },
-  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Bengaluru-Chennai Highway NH45, Karai/Enathur, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: ['CCS2'], power: '120 kW', capacity: 2, hours: 'Open 24 hours' },
-  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: ['Type 2'], power: '7.4 kW', hours: 'Open 24 hours' },
-  { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, Kanchipuram', lat: 12.870665, lng: 79.723524, connectors: ['Type 2'] }
+  { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'], power: '22 kW', capacity: 1, hours: 'Open 24 hours', access: 'Hotel guests only', status: 'confirmed', lastVerified: '2026-12-27', source: 'zeoncharging.com operator listing' },
+  { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, 3, Sheikpet North St, Ennaikaran, Kanchipuram 631501', lat: 12.833608, lng: 79.706874, connectors: [], hours: '9 AM - 8 PM (Mon-Sat)', status: 'listed', lastVerified: '2026-12-27', source: 'Google/evbazaar.com listing; connector not listed' },
+  { name: 'EV Scooter Charging Point', operator: '', address: '14/29, Kottai Kollai Subbarayar Street, Kanchipuram', lat: 12.829890, lng: 79.709769, connectors: [], status: 'listed', lastVerified: '2026-12-27', source: 'Google listing; connector not listed' },
+  { name: 'Electric Vehicle Charging Station - Sripal Charger', operator: 'Sripal Charger', address: 'MDR666, Gem, Kanchipuram', lat: 12.823263, lng: 79.692992, connectors: ['Socket'], hours: 'Open 24 hours', status: 'listed', lastVerified: '2026-12-27', source: 'Google listing + electricpe.com socket' },
+  { name: 'Ather Grid Charging Station', operator: 'Ather Grid', address: 'No 62 New, Kanchipuram Railway Station Rd, Kanchipuram 631501', lat: 12.847741, lng: 79.705293, connectors: ['LEV'], power: '3 kW', status: 'confirmed', lastVerified: '2026-12-27', source: 'atherenergy.com listing; Ather LEV connector' },
+  { name: 'HP e-Charge Charging Station', operator: 'HPCL', address: 'Vandavasi Rd, Kanchipuram', lat: 12.807608, lng: 79.683322, connectors: [], status: 'listed', lastVerified: '2026-12-27', source: 'Google/hindustanpetroleum.com listing; connector not listed' },
+  { name: 'Tata Power Charging Station - Enathur', operator: 'Tata Power', address: 'No. 2, RB Grand Residency, Bengaluru-Chennai Hwy, next to Saravana Bhavan, Enathur 631561', lat: 12.872522, lng: 79.735625, connectors: ['CCS2'], status: 'listed', lastVerified: '2026-12-27', source: 'tatapower.com listing; power reports conflict, left blank' },
+  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'No.2/3F, Semanthangal Village, Bengaluru-Chennai Highway NH45, near Meenakshi Medical College, Karai 631561', lat: 12.873272, lng: 79.734539, connectors: ['CCS2'], power: '120 kW', capacity: 2, hours: 'Open 24 hours', status: 'confirmed', lastVerified: '2026-12-27', source: 'zeoncharging.com operator listing' },
+  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Enathur, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: ['Type 2'], power: '7.4 kW', hours: 'Open 24 hours', status: 'listed', lastVerified: '2026-12-27', source: 'ecogears.in Jun 2026 + Google listing' },
+  { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, 551/1 Chennai-Bangalore Highway, Enathur, Kanchipuram 631552', lat: 12.870665, lng: 79.723524, connectors: ['Type 2'], status: 'listed', lastVerified: '2026-12-27', source: 'Google listing + electricpe.com Type 2; hotel site mentions Relux' }
 ];
 function curatedNear(lat, lng, radiusKm) {
   return CURATED_STATIONS.map((c) => Object.assign({}, c, {
     id: 'listed/' + c.name, listed: true, capacity: c.capacity || '', fee: c.fee || '', hours: c.hours || '', power: c.power || '',
     distanceKm: haversineKm(lat, lng, c.lat, c.lng),
     cls: stationClass({}, c.connectors)
-  })).filter((c) => c.distanceKm <= radiusKm);
+  })).filter((c) => c.distanceKm <= radiusKm).sort((a, b) => a.distanceKm - b.distanceKm);
 }
 function mergeStations(osmStations, curated) {
   const out = osmStations.slice();
   curated.forEach((c) => {
-    const dup = out.some((s) =>
-      haversineKm(s.lat, s.lng, c.lat, c.lng) < 0.2 &&
-      (s.name.toLowerCase().includes((c.operator || 'x').toLowerCase().split(' ')[0]) ||
-       c.name.toLowerCase().includes(s.name.toLowerCase().split(' ')[0])));
+    const dup = out.some((s) => {
+      const d = haversineKm(s.lat, s.lng, c.lat, c.lng);
+      if (d < 0.05) return true; // same spot (50 m) = same station
+      return d < 0.2 &&
+        (s.name.toLowerCase().includes((c.operator || 'x').toLowerCase().split(' ')[0]) ||
+         c.name.toLowerCase().includes(s.name.toLowerCase().split(' ')[0]));
+    });
     if (!dup) out.push(c);
   });
   return out.sort((a, b) => a.distanceKm - b.distanceKm);
@@ -1633,6 +1640,34 @@ function updateMapsButton() {
   btn.href = googleMapsSearchUrl(stationState.center, q);
 }
 
+function stationReportText(s) {
+  return 'Station report - EV Charging Log v' + APP_VERSION + '\n' +
+    'Station: ' + s.name + '\n' +
+    (s.operator ? 'Operator: ' + s.operator + '\n' : '') +
+    (s.address ? 'Address: ' + s.address + '\n' : '') +
+    'Location: ' + s.lat + ', ' + s.lng + '\n' +
+    'Connectors shown: ' + (s.connectors && s.connectors.length ? s.connectors.join(', ') : 'not listed') + '\n' +
+    'What is wrong? (wrong place / closed / connector wrong / price / other)\n' +
+    'Please write here: ';
+}
+function stationReportUrl(s) {
+  return 'mailto:support.evcharginglog@gmail.com' +
+    '?subject=' + encodeURIComponent('Station incorrect: ' + s.name) +
+    '&body=' + encodeURIComponent(stationReportText(s));
+}
+async function reportStationIncorrect(s) {
+  const url = stationReportUrl(s);
+  try { window.location.href = url; } catch (e) { /* fall through to copy */ }
+  setTimeout(async () => {
+    if (document.visibilityState === 'visible' && navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(stationReportText(s));
+        const status = $('stationStatus');
+        if (status) status.textContent = 'Report copied. Paste it in email to support.evcharginglog@gmail.com';
+      } catch (e) { /* mail app may have opened */ }
+    }
+  }, 1200);
+}
 function directionsUrl(s) {
   return 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng;
 }
@@ -1711,7 +1746,11 @@ function renderStations() {
       ? ' Connector info is missing for some stations — tap All to see every station.' : '');
   list.innerHTML = shown.map((s, i) => {
     const meta = [];
-    if (s.listed) meta.push('⭐ Listed station');
+    if (s.listed && s.status === 'confirmed') meta.push('✅ Confirmed operational');
+    else if (s.listed) meta.push('📋 Listed station (not confirmed)');
+    else meta.push('🗺️ OpenStreetMap listing');
+    if (s.lastVerified) meta.push('Checked ' + esc(s.lastVerified));
+    if (s.access) meta.push('⚠️ ' + esc(s.access));
     if (s.operator && s.operator !== s.name) meta.push(esc(s.operator));
     if (s.address) meta.push(esc(s.address));
     if (s.connectors.length) meta.push('🔌 ' + esc(s.connectors.join(', ')) + (s.power ? ' · ' + esc(s.power) : ''));
@@ -1725,10 +1764,14 @@ function renderStations() {
       '<div class="actions station-actions">' +
       '<a class="secondary station-dir" href="' + directionsUrl(s) + '" target="_blank" rel="noopener">🧭 Directions</a>' +
       '<button type="button" class="secondary" data-use-station="' + i + '">Use this location</button>' +
+      '<button type="button" class="secondary" data-report-station="' + i + '">⚠️ Report incorrect</button>' +
       '</div></div>';
   }).join('');
   list.querySelectorAll('[data-use-station]').forEach((btn) => {
     btn.addEventListener('click', () => useStationLocation(shown[Number(btn.getAttribute('data-use-station'))]));
+  });
+  list.querySelectorAll('[data-report-station]').forEach((btn) => {
+    btn.addEventListener('click', () => reportStationIncorrect(shown[Number(btn.getAttribute('data-report-station'))]));
   });
   updateMapsButton();
   renderStationMap(shown);
@@ -1860,7 +1903,7 @@ document.querySelectorAll('[data-station-filter]').forEach((btn) => {
     }
   } catch (e) { /* ignore bad cache */ }
 })();
-window.EVStations = { haversineKm, parseStation, stationConnectors, directionsUrl, searchStations, guessProvider, CURATED_STATIONS, curatedNear, mergeStations, googleMapsSearchUrl };
+window.EVStations = { haversineKm, parseStation, stationConnectors, stationClass, directionsUrl, searchStations, guessProvider, CURATED_STATIONS, curatedNear, mergeStations, googleMapsSearchUrl, stationReportText, stationReportUrl, renderStations };
 
 
 resetForm();
@@ -1879,7 +1922,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
