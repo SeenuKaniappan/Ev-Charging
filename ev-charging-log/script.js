@@ -1335,11 +1335,21 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 const SOCKET_LABELS = {
-  'socket:type2_combo': 'CCS', 'socket:ccs': 'CCS', 'socket:type2': 'Type 2',
-  'socket:chademo': 'CHAdeMO', 'socket:type1': 'Type 1', 'socket:type1_combo': 'CCS1',
-  'socket:tesla_supercharger': 'Tesla', 'socket:schuko': 'Socket (15A)',
-  'socket:type3': 'Type 3', 'socket:bharat_ac001': 'Bharat AC', 'socket:bharat_dc001': 'Bharat DC',
-  'socket:gb_t': 'GB/T', 'socket:cee_blue': 'CEE socket', 'socket:cee_red': 'CEE socket'
+  'socket:type2_combo': 'CCS2', 'socket:ccs': 'CCS', 'socket:ccs2': 'CCS2', 'socket:combo2': 'CCS2',
+  'socket:type2': 'Type 2', 'socket:type2_cable': 'Type 2', 'socket:mennekes': 'Type 2',
+  'socket:chademo': 'CHAdeMO', 'socket:type1': 'Type 1', 'socket:j1772': 'Type 1',
+  'socket:type1_combo': 'CCS1', 'socket:combo1': 'CCS1',
+  'socket:tesla_supercharger': 'Tesla / NACS', 'socket:nacs': 'Tesla / NACS',
+  'socket:tesla_destination': 'Tesla / NACS', 'socket:tesla': 'Tesla / NACS',
+  'socket:schuko': 'Socket (15A)', 'socket:domestic': 'Socket (15A)',
+  'socket:indian_15a': 'Socket (15A)', 'socket:bs1363': 'Socket (15A)',
+  'socket:indian_5a': 'Socket (5A)', 'socket:5a': 'Socket (5A)',
+  'socket:type3': 'Type 3', 'socket:bharat_ac001': 'Bharat AC-001', 'socket:bharat_ac_001': 'Bharat AC-001',
+  'socket:bharat_dc001': 'Bharat DC-001', 'socket:bharat_dc_001': 'Bharat DC-001',
+  'socket:gb_t': 'GB/T', 'socket:gbt': 'GB/T', 'socket:gb_t_dc': 'GB/T', 'socket:gb_t_ac': 'GB/T',
+  'socket:gbt_dc': 'GB/T', 'socket:gbt_ac': 'GB/T', 'socket:chademo_dc': 'CHAdeMO',
+  'socket:cee_blue': 'CEE socket', 'socket:cee_red': 'CEE socket', 'socket:cee': 'CEE socket',
+  'socket:lev': 'LEV', 'socket:type6': 'LEV', 'socket:type7': 'LEV'
 };
 function stationConnectors(tags) {
   const out = [];
@@ -1355,9 +1365,9 @@ function stationConnectors(tags) {
 }
 function stationClass(tags, connectors) {
   const t = tags || {};
-  const car = connectors.some((c) => ['CCS', 'CCS2', 'Type 2', 'CHAdeMO', 'Tesla', 'CCS1', 'GB/T', 'Bharat DC'].includes(c)) ||
+  const car = connectors.some((c) => ['CCS', 'CCS2', 'Type 2', 'Type 1', 'CHAdeMO', 'Tesla / NACS', 'CCS1', 'GB/T', 'Bharat DC-001'].includes(c)) ||
     t.motorcar === 'yes' || t.car === 'yes';
-  const two = connectors.some((c) => ['Socket (15A)', 'Type 3', 'Bharat AC', 'Battery swap', 'CEE socket'].includes(c)) ||
+  const two = connectors.some((c) => ['Socket', 'Socket (15A)', 'Socket (5A)', 'Type 3', 'Bharat AC-001', 'Battery swap', 'CEE socket', 'LEV', 'Type 2'].includes(c)) ||
     t.motorcycle === 'yes' || t.moped === 'yes' || t.bicycle === 'yes';
   return { car, two };
 }
@@ -1378,6 +1388,7 @@ function parseStation(el, center) {
     distanceKm: center ? haversineKm(center.lat, center.lng, lat, lng) : null,
     connectors,
     capacity: tags.capacity || '',
+    power: (() => { const outs = Object.keys(tags).filter((k) => k.endsWith(':output')).map((k) => parseFloat(tags[k])).filter((n) => n > 0); return outs.length ? Math.max.apply(null, outs) + ' kW' : ''; })(),
     fee: tags.fee || '',
     hours: tags.opening_hours || '',
     cls: stationClass(tags, connectors)
@@ -1389,21 +1400,24 @@ function parseStation(el, center) {
 // zeoncharging.com, tatapower.com, atherenergy.com, evbazaar.com, evtron.in,
 // hindustanpetroleum.com, wattsupcharge.com (search listings with exact coordinates).
 // Zeon Hotel Saravana Bhavan Karai: zeoncharging.com listing, 2 x CCS2 up to 120kW DC, open 24 hours.
+// Connector audit 2026-12-27: Sripal Socket (electricpe.com), EVtron MM Legacy Type2 (electricpe.com),
+// Wattsup Type 2 7.4kW 24/7 + Zeon Regency Type 2 7.4kW (ecogears.in). EV Bazaar + HP e-Charge
+// Vandavasi Rd connector not sourced in listings checked - left blank, do not guess.
 const CURATED_STATIONS = [
-  { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'] },
-  { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, Sheikpet North St, Kanchipuram', lat: 12.833608, lng: 79.706874, connectors: [] },
+  { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'], power: '7.4 kW' },
+  { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, Sheikpet North St, Kanchipuram', lat: 12.833608, lng: 79.706874, connectors: [], hours: '9 AM - 8 PM' },
   { name: 'EV Scooter Charging Point', operator: '', address: '14/29, Kottai Kollai Subbarayar Street, Kanchipuram', lat: 12.829890, lng: 79.709769, connectors: ['Socket (15A)'] },
-  { name: 'Electric Vehicle Charging Station - Sripal Charger', operator: 'Sripal Charger', address: 'MDR666, Gem, Kanchipuram', lat: 12.823263, lng: 79.692992, connectors: [] },
+  { name: 'Electric Vehicle Charging Station - Sripal Charger', operator: 'Sripal Charger', address: 'MDR666, Gem, Kanchipuram', lat: 12.823263, lng: 79.692992, connectors: ['Socket'] },
   { name: 'Ather Grid Charging Station', operator: 'Ather Grid', address: 'No 62, Kanchipuram Railway Station Rd, Kanchipuram', lat: 12.847741, lng: 79.705293, connectors: ['Socket (15A)'] },
   { name: 'HP e-Charge Charging Station', operator: 'HPCL', address: 'Vandavasi Rd, Kanchipuram', lat: 12.807608, lng: 79.683322, connectors: [] },
   { name: 'Tata Power Charging Station - Enathur', operator: 'Tata Power', address: 'No. 2, RB Grand Residency, Bengaluru-Chennai Hwy, next to Saravana Bhavan, Enathur 631561', lat: 12.872522, lng: 79.735625, connectors: ['CCS'] },
-  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Bengaluru-Chennai Highway NH45, Karai/Enathur, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: ['CCS2'], capacity: 2, hours: 'Open 24 hours' },
-  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: ['Type 2'], hours: 'Open 24 hours' },
-  { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, Kanchipuram', lat: 12.870665, lng: 79.723524, connectors: [] }
+  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Bengaluru-Chennai Highway NH45, Karai/Enathur, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: ['CCS2'], power: '120 kW', capacity: 2, hours: 'Open 24 hours' },
+  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: ['Type 2'], power: '7.4 kW', hours: 'Open 24 hours' },
+  { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, Kanchipuram', lat: 12.870665, lng: 79.723524, connectors: ['Type 2'] }
 ];
 function curatedNear(lat, lng, radiusKm) {
   return CURATED_STATIONS.map((c) => Object.assign({}, c, {
-    id: 'listed/' + c.name, listed: true, capacity: c.capacity || '', fee: c.fee || '', hours: c.hours || '',
+    id: 'listed/' + c.name, listed: true, capacity: c.capacity || '', fee: c.fee || '', hours: c.hours || '', power: c.power || '',
     distanceKm: haversineKm(lat, lng, c.lat, c.lng),
     cls: stationClass({}, c.connectors)
   })).filter((c) => c.distanceKm <= radiusKm);
@@ -1514,7 +1528,7 @@ function renderStations() {
     if (s.listed) meta.push('⭐ Listed station');
     if (s.operator && s.operator !== s.name) meta.push(esc(s.operator));
     if (s.address) meta.push(esc(s.address));
-    if (s.connectors.length) meta.push('🔌 ' + esc(s.connectors.join(', ')));
+    if (s.connectors.length) meta.push('🔌 ' + esc(s.connectors.join(', ')) + (s.power ? ' · ' + esc(s.power) : ''));
     if (s.capacity) meta.push(esc(s.capacity) + ' charging point' + (String(s.capacity) === '1' ? '' : 's'));
     if (s.hours) meta.push('🕐 ' + esc(s.hours));
     if (s.fee) meta.push(s.fee === 'no' ? 'Free' : 'Paid');
