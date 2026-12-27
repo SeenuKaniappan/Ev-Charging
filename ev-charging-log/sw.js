@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'ev-charging-log-v311';
+const CACHE = 'ev-charging-log-v312';
 const ASSETS = ['./', 'index.html', 'styles.css', 'script.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -27,5 +27,18 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => caches.match(event.request).then((cached) => cached || caches.match('index.html')))
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./');
+      return null;
+    })
   );
 });

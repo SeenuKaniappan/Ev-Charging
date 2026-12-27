@@ -710,7 +710,8 @@ function renderFinish() {
         '<label>End time<input type="time" class="finish-end-time"></label>' +
         '<label>End battery %<input type="number" class="finish-end-soc" min="0" max="100" step="1" inputmode="numeric" placeholder="80"></label>' +
       '</div>' +
-      '<div class="actions"><button type="button" class="primary finish-btn">Finish Session</button></div>' +
+       '<div class="actions"><button type="button" class="primary finish-btn">Finish Session</button>' +
+      (reminderForSession(s.id) ? '<button type="button" class="secondary finish-snooze-btn">Snooze 15 min</button>' : '') + '</div>' +
       '<p class="message finish-message"></p>' +
     '</div>'
   ).join('');
@@ -742,11 +743,246 @@ function renderFinish() {
       saveAll();
       scheduleDriveAutoSync();
       renderAll();
+      cancelReminder(s.id);
       $('formMessage').textContent = 'Session finished: +' + (endSoc - s.startSoc) + '% · ' +
         fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.';
     });
   });
+  panel.querySelectorAll('.finish-snooze-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wrap = btn.closest('[data-finish-id]');
+      if (wrap) { snoozeReminder(wrap.getAttribute('data-finish-id'), 15); renderFinish(); }
+    });
+  });
 }
+
+
+// ---- Charging reminder (v3.12, Premium; free to test in test build) ----
+// A reminder is tied to an in-progress (finish-later) session + vehicle.
+// Android: real local notification via AlarmManager (native bridge).
+// Web/PWA: Notification API while the app is open + in-app due banner;
+// background notification on iPhone browser is limited by iOS.
+const REMINDERS_KEY = 'evChargingLog.reminders.v1';
+function sanitizeReminderRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const sessionId = typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId
+    : (typeof raw.sessionId === 'number' && isFinite(raw.sessionId) ? String(raw.sessionId) : null);
+  const fireAt = Number(raw.fireAt);
+  if (!sessionId || !isFinite(fireAt) || fireAt <= 0) return null;
+  const durationMin = isFinite(Number(raw.durationMin)) && Number(raw.durationMin) > 0
+    ? Math.min(10080, Math.round(Number(raw.durationMin))) : 60;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : 'reminder-' + sessionId,
+    sessionId: sessionId,
+    vehicleId: typeof raw.vehicleId === 'string' ? raw.vehicleId : null,
+    vehicleName: typeof raw.vehicleName === 'string' ? raw.vehicleName.slice(0, 120) : '',
+    fireAt: fireAt,
+    durationMin: durationMin,
+    status: raw.status === 'due' ? 'due' : 'scheduled',
+    createdAt: isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : fireAt,
+    notifiedAt: isFinite(Number(raw.notifiedAt)) && Number(raw.notifiedAt) > 0 ? Number(raw.notifiedAt) : null
+  };
+}
+let reminders = [];
+{
+  const rawReminders = load(REMINDERS_KEY, [], (v) => Array.isArray(v));
+  const seen = new Set();
+  (Array.isArray(rawReminders) ? rawReminders : []).forEach((raw) => {
+    const clean = sanitizeReminderRecord(raw);
+    if (clean && !seen.has(clean.sessionId)) { seen.add(clean.sessionId); reminders.push(clean); }
+  });
+}
+let reminderDurationMin = 60; // selected chip in Add form
+let reminderCustom = false;
+function saveReminders() { storageSet(REMINDERS_KEY, JSON.stringify(reminders)); }
+function reminderForSession(sessionId) {
+  return reminders.find((r) => String(r.sessionId) === String(sessionId)) || null;
+}
+function reminderMessage(vehicleName) {
+  return 'Charging time over. Please check your ' + (vehicleName || 'vehicle') + ' and update battery %.';
+}
+function nativeReminderSchedule(r) {
+  try {
+    const bridge = window.AndroidReminder;
+    if (bridge && typeof bridge.schedule === 'function') {
+      return String(bridge.schedule(String(r.sessionId), Number(r.fireAt),
+        '⚡ EV Charging Log', reminderMessage(r.vehicleName), r.vehicleName || ''));
+    }
+  } catch (e) {}
+  return '';
+}
+function nativeReminderCancel(sessionId) {
+  try {
+    const bridge = window.AndroidReminder;
+    if (bridge && typeof bridge.cancel === 'function') bridge.cancel(String(sessionId));
+  } catch (e) {}
+}
+function createReminder(session, durationMin, nowMs) {
+  if (!session || session.endSoc != null) return null;
+  const mins = Math.max(1, Math.min(10080, Math.round(Number(durationMin) || 60)));
+  const now = nowMs != null ? Number(nowMs) : Date.now();
+  const vehicle = getVehicle(session.vehicleId) || selectedVehicle();
+  const r = {
+    id: 'reminder-' + session.id,
+    sessionId: String(session.id),
+    vehicleId: session.vehicleId || (vehicle ? vehicle.id : null),
+    vehicleName: session.vehicleNameSnapshot || (vehicle ? vehicle.name : ''),
+    fireAt: now + mins * 60000,
+    durationMin: mins,
+    status: 'scheduled',
+    createdAt: now,
+    notifiedAt: null
+  };
+  reminders = reminders.filter((x) => String(x.sessionId) !== String(session.id));
+  reminders.push(r);
+  saveReminders();
+  r.nativeResult = nativeReminderSchedule(r);
+  renderReminders();
+  return r;
+}
+function cancelReminder(sessionId) {
+  const before = reminders.length;
+  reminders = reminders.filter((x) => String(x.sessionId) !== String(sessionId));
+  if (reminders.length !== before) saveReminders();
+  nativeReminderCancel(sessionId);
+  renderReminders();
+}
+function snoozeReminder(sessionId, minutes, nowMs) {
+  const r = reminderForSession(sessionId);
+  if (!r) return null;
+  const mins = Math.max(1, Math.round(Number(minutes) || 15));
+  const now = nowMs != null ? Number(nowMs) : Date.now();
+  r.fireAt = now + mins * 60000;
+  r.durationMin = mins;
+  r.status = 'scheduled';
+  r.notifiedAt = null;
+  saveReminders();
+  r.nativeResult = nativeReminderSchedule(r);
+  renderReminders();
+  return r;
+}
+function pruneReminders() {
+  const before = reminders.length;
+  reminders = reminders.filter((r) => {
+    const s = sessions.find((x) => String(x.id) === String(r.sessionId));
+    return s && s.endSoc == null;
+  });
+  if (reminders.length !== before) saveReminders();
+}
+function webNotifyReminder(r) {
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    const title = '⚡ EV Charging Log';
+    const opts = { body: reminderMessage(r.vehicleName), tag: 'ev-reminder-' + r.sessionId, icon: 'icon.svg' };
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready.then((reg) => {
+        if (reg && reg.showNotification) reg.showNotification(title, opts);
+        else new Notification(title, opts);
+      }).catch(() => { try { new Notification(title, opts); } catch (e) {} });
+    } else {
+      new Notification(title, opts);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+function checkReminders(nowMs) {
+  pruneReminders();
+  const now = nowMs != null ? Number(nowMs) : Date.now();
+  let changed = false;
+  reminders.forEach((r) => {
+    if (r.status === 'scheduled' && r.fireAt <= now) {
+      r.status = 'due';
+      r.notifiedAt = now;
+      changed = true;
+      if (!window.AndroidReminder) webNotifyReminder(r);
+    }
+  });
+  if (changed) saveReminders();
+  renderReminders(now);
+  return reminders.filter((r) => r.status === 'due');
+}
+function fmtCountdown(ms) {
+  if (ms <= 0) return 'due now';
+  const mins = Math.ceil(ms / 60000);
+  if (mins < 60) return 'in ' + mins + ' min';
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return 'in ' + h + ' hr' + (m ? ' ' + m + ' min' : '');
+}
+function fmtClock(ms) {
+  const d = new Date(ms);
+  return fmtTime(String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'));
+}
+function renderReminders(nowMs) {
+  const card = $('reminderCard');
+  if (!card) return;
+  pruneReminders();
+  if (!reminders.length) { card.classList.add('hidden'); card.innerHTML = ''; card.classList.remove('due'); return; }
+  const now = nowMs != null ? Number(nowMs) : Date.now();
+  const anyDue = reminders.some((r) => r.status === 'due' || r.fireAt <= now);
+  card.classList.remove('hidden');
+  card.classList.toggle('due', anyDue);
+  card.innerHTML = '<h2>' + (anyDue ? '🔔 Charging reminder' : '🔔 Reminder set') + '</h2>' +
+    reminders.slice().sort((a, b) => a.fireAt - b.fireAt).map((r) => {
+      const due = r.status === 'due' || r.fireAt <= now;
+      const s = sessions.find((x) => String(x.id) === String(r.sessionId));
+      return '<div class="reminder-item" data-reminder-id="' + esc(r.sessionId) + '">' +
+        '<strong>' + (due ? esc(reminderMessage(r.vehicleName))
+          : 'Reminder at ' + fmtClock(r.fireAt) + ' (' + fmtCountdown(r.fireAt - now) + ') · ' + esc(r.vehicleName || 'Vehicle')) + '</strong>' +
+        (s ? '<div class="hint">Started ' + fmtTime(s.startTime) + ' at ' + s.startSoc + '% · ' + (s.location === 'home' ? 'Home' : 'Outside') + '</div>' : '') +
+        '<div class="actions">' +
+          '<button type="button" class="secondary small" data-reminder-snooze="' + esc(r.sessionId) + '">Snooze 15 min</button>' +
+          '<button type="button" class="secondary small" data-reminder-cancel="' + esc(r.sessionId) + '">Cancel reminder</button>' +
+        '</div></div>';
+    }).join('');
+  card.querySelectorAll('[data-reminder-snooze]').forEach((btn) => {
+    btn.addEventListener('click', () => snoozeReminder(btn.getAttribute('data-reminder-snooze'), 15));
+  });
+  card.querySelectorAll('[data-reminder-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => cancelReminder(btn.getAttribute('data-reminder-cancel')));
+  });
+}
+function syncReminderForm() {
+  const enabled = $('reminderEnabled');
+  if (!enabled) return;
+  $('reminderOptions').classList.toggle('hidden', !enabled.checked);
+  $('reminderCustomWrap').classList.toggle('hidden', !reminderCustom);
+  document.querySelectorAll('[data-reminder-min]').forEach((btn) => {
+    const v = btn.getAttribute('data-reminder-min');
+    btn.classList.toggle('active', reminderCustom ? v === 'custom' : Number(v) === reminderDurationMin);
+  });
+  const mins = reminderCustom ? Number($('reminderCustomMin').value) : reminderDurationMin;
+  const hint = $('reminderHint');
+  if (hint) {
+    hint.textContent = enabled.checked && isFinite(mins) && mins > 0
+      ? 'Reminder at ' + fmtClock(Date.now() + mins * 60000) + ' if you save this as still charging (end % blank). ⭐ Premium feature — free to test in this test version.'
+      : '⭐ Premium feature — free to test in this test version. Works when end battery % is left blank (still charging).';
+  }
+}
+function readReminderForm() {
+  const enabled = !!($('reminderEnabled') && $('reminderEnabled').checked);
+  const mins = reminderCustom ? Number($('reminderCustomMin').value) : reminderDurationMin;
+  return { enabled: enabled, durationMin: isFinite(mins) && mins > 0 ? Math.round(mins) : null };
+}
+function resetReminderForm() {
+  reminderDurationMin = 60; reminderCustom = false;
+  if ($('reminderEnabled')) $('reminderEnabled').checked = false;
+  if ($('reminderCustomMin')) $('reminderCustomMin').value = '';
+  syncReminderForm();
+}
+// Android notification tap / snooze sync back into the page.
+window.__evReminderOpen = function (sessionId) {
+  try { showScreen('home'); } catch (e) {}
+  checkReminders();
+  const panel = $('finishPanel');
+  if (panel) { try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+};
+window.__evReminderSnoozed = function (sessionId, fireAt) {
+  const r = reminderForSession(sessionId);
+  if (r && isFinite(Number(fireAt))) {
+    r.fireAt = Number(fireAt); r.status = 'scheduled'; r.notifiedAt = null;
+    saveReminders(); renderReminders();
+  }
+};
 
 function periodTotals(rows) {
   const odoMap = odometerStats();
@@ -956,6 +1192,7 @@ function renderHistory() {
       if (!s) return;
       if (!confirm('Delete the session on ' + fmtDate(s.date) + '?')) return;
       sessions = sessions.filter((x) => String(x.id) !== id);
+      cancelReminder(id);
       if (String(editingId) === id) cancelEdit();
       saveAll();
       scheduleDriveAutoSync();
@@ -964,7 +1201,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -1014,6 +1251,7 @@ function resetForm() {
   $('mapMessage').textContent = '';
   hideLocSuggestions();
   $('moreDetails').open = false;
+  resetReminderForm();
   renderSavedLocations();
 }
 function startEdit(id) {
@@ -1048,6 +1286,14 @@ function startEdit(id) {
   $('saveBtn').textContent = 'Save Changes';
   $('cancelEditBtn').classList.remove('hidden');
   $('formMessage').textContent = '';
+  const existingReminder = s.endSoc == null ? reminderForSession(s.id) : null;
+  resetReminderForm();
+  if (existingReminder) {
+    $('reminderEnabled').checked = true;
+    if ([30, 60, 120].includes(existingReminder.durationMin)) reminderDurationMin = existingReminder.durationMin;
+    else { reminderCustom = true; $('reminderCustomMin').value = existingReminder.durationMin; }
+    syncReminderForm();
+  }
   syncVehicleChips();
   updatePreview();
   showScreen('add');
@@ -1097,10 +1343,22 @@ $('sessionForm').addEventListener('submit', (e) => {
   if (err) { showFormError(err); return; }
   clearFieldErrors();
   if (v.locationName) rememberLocation(v.locationName);
+  const reminderChoice = readReminderForm();
+  if (reminderChoice.enabled && v.endSoc == null && !reminderChoice.durationMin) {
+    showFormError('Enter reminder minutes, or turn off Remind me.'); return;
+  }
   if (editingId != null) {
     const existing = sessions.find((x) => x.id === editingId);
     const updated = buildSession(v, existing);
     sessions = sessions.map((x) => (x.id === editingId ? updated : x));
+    if (updated.endSoc != null || !reminderChoice.enabled) cancelReminder(updated.id);
+    else {
+      const existingReminder = reminderForSession(updated.id);
+      if (!existingReminder || existingReminder.durationMin !== reminderChoice.durationMin ||
+          String(existingReminder.vehicleId) !== String(updated.vehicleId)) {
+        createReminder(updated, reminderChoice.durationMin);
+      }
+    }
     saveAll();
     scheduleDriveAutoSync();
     cancelEdit();
@@ -1109,6 +1367,10 @@ $('sessionForm').addEventListener('submit', (e) => {
   } else {
     const s = buildSession(v, null);
     sessions.push(s);
+    let createdReminder = null;
+    if (s.endSoc == null && reminderChoice.enabled && reminderChoice.durationMin) {
+      createdReminder = createReminder(s, reminderChoice.durationMin);
+    }
     saveAll();
     scheduleDriveAutoSync();
     const finished = s.endSoc != null;
@@ -1116,7 +1378,8 @@ $('sessionForm').addEventListener('submit', (e) => {
     renderAll();
     $('formMessage').textContent = finished
       ? 'Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + fmtMoney(s.costInr) + '.'
-      : 'Charging started. Finish it later from the panel at the top.';
+      : 'Charging started. Finish it later from the panel at the top.' +
+        (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '');
   }
 });
 $('cancelEditBtn').addEventListener('click', cancelEdit);
@@ -1125,6 +1388,25 @@ $('cancelEditBtn').addEventListener('click', cancelEdit);
   $(id).addEventListener('input', updatePreview);
   $(id).addEventListener('change', updatePreview);
 });
+if ($('reminderEnabled')) {
+  $('reminderEnabled').addEventListener('change', () => {
+    if ($('reminderEnabled').checked && typeof Notification !== 'undefined' &&
+        Notification.permission === 'default' && !window.AndroidReminder) {
+      try { Notification.requestPermission(); } catch (e) {}
+    }
+    syncReminderForm();
+  });
+  document.querySelectorAll('[data-reminder-min]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.getAttribute('data-reminder-min');
+      if (v === 'custom') reminderCustom = true;
+      else { reminderCustom = false; reminderDurationMin = Number(v); }
+      syncReminderForm();
+    });
+  });
+  $('reminderCustomMin').addEventListener('input', syncReminderForm);
+  syncReminderForm();
+}
 $('prevMonth').addEventListener('click', () => {
   viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } renderSummary();
 });
@@ -2280,7 +2562,12 @@ $('settingsBtn').addEventListener('click', () => { fillSettings(); showScreen('s
 
 if (migratedVehicleData && !isFirstRun) { try { saveAll(); } catch (e) {} }
 fillSettings();
+pruneReminders();
+reminders.forEach((r) => { if (r.status === 'scheduled' && r.fireAt > Date.now()) nativeReminderSchedule(r); });
 renderAll();
+checkReminders();
+setInterval(() => { checkReminders(); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
 if (isFirstRun) setupFirstRun();
 
 if ('serviceWorker' in navigator) {
@@ -2290,7 +2577,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.11';
+const APP_VERSION = '3.12';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----

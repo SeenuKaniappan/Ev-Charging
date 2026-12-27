@@ -60,6 +60,7 @@
     <h1>Hello 👋</h1>
     <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
   </div>
+  <section id="reminderCard" class="card reminder-card hidden" aria-live="polite"></section>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
   <div id="homeVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter by vehicle"></div>
 
@@ -195,6 +196,24 @@
           </label>
         </div>
       </details>
+      <div class="reminder-box" id="reminderBox">
+        <label class="toggle-row reminder-toggle-row">
+          <span>🔔 Remind me <span class="premium-badge">Premium</span><br><small>Notify me when charging time is over</small></span>
+          <input type="checkbox" id="reminderEnabled" class="toggle">
+        </label>
+        <div id="reminderOptions" class="hidden">
+          <div class="chips reminder-chips" role="group" aria-label="Reminder after">
+            <button type="button" class="chip" data-reminder-min="30">30 min</button>
+            <button type="button" class="chip active" data-reminder-min="60">1 hour</button>
+            <button type="button" class="chip" data-reminder-min="120">2 hours</button>
+            <button type="button" class="chip" data-reminder-min="custom">Custom</button>
+          </div>
+          <label id="reminderCustomWrap" class="hidden">Remind after (minutes)
+            <input type="number" id="reminderCustomMin" min="1" max="10080" step="1" inputmode="numeric" placeholder="e.g. 45">
+          </label>
+          <p class="hint" id="reminderHint"></p>
+        </div>
+      </div>
       <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
       <div class="actions">
         <button type="submit" id="saveBtn" class="primary gold-save">Save Charging</button>
@@ -269,7 +288,7 @@
       <li>📤 Export to Google Drive (CSV / Excel) <span class="feat-tag">In app</span></li>
       <li>🔄 Auto Sync to Google Drive — every session updates automatically <span class="feat-tag soon">Setup needed</span></li>
       <li>🚗🛵 Multiple vehicles — car, scooter &amp; bike with separate totals <span class="feat-tag">In app</span></li>
-      <li>🔔 Charging reminder <span class="feat-tag soon">Coming soon</span></li>
+      <li>🔔 Charging reminder — notification when charging time is over <span class="feat-tag">In app</span></li>
       <li>🏷️ Provider-wise cost report — which provider is cheapest <span class="feat-tag">In app</span></li>
       <li>🏠 Home vs Outside comparison <span class="feat-tag">In app</span></li>
       <li>🚫 No ads <span class="feat-tag">In app</span></li>
