@@ -1282,6 +1282,293 @@ $('mapUseBtn').addEventListener('click', () => {
 });
 
 
+
+// ---------- Find Charging Stations (OpenStreetMap Overpass, free) ----------
+const STATIONS_CACHE_KEY = 'evChargingLog.stationsCache.v1';
+let stationState = { center: null, label: '', stations: [], radiusKm: 0, at: 0, filter: 'all' };
+let stationMap = null;
+let stationLayer = null;
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const SOCKET_LABELS = {
+  'socket:type2_combo': 'CCS', 'socket:ccs': 'CCS', 'socket:type2': 'Type 2',
+  'socket:chademo': 'CHAdeMO', 'socket:type1': 'Type 1', 'socket:type1_combo': 'CCS1',
+  'socket:tesla_supercharger': 'Tesla', 'socket:schuko': 'Socket (15A)',
+  'socket:type3': 'Type 3', 'socket:bharat_ac001': 'Bharat AC', 'socket:bharat_dc001': 'Bharat DC',
+  'socket:gb_t': 'GB/T', 'socket:cee_blue': 'CEE socket', 'socket:cee_red': 'CEE socket'
+};
+function stationConnectors(tags) {
+  const out = [];
+  Object.keys(tags || {}).forEach((k) => {
+    if (!k.startsWith('socket:') || k.endsWith(':output') || k.endsWith(':current') || k.endsWith(':voltage')) return;
+    const v = String(tags[k]).toLowerCase();
+    if (v === 'no' || v === '0') return;
+    const label = SOCKET_LABELS[k] || k.slice(7).replace(/_/g, ' ');
+    if (!out.includes(label)) out.push(label);
+  });
+  if (tags && (tags.battery_swap === 'yes' || tags['battery_swapping'] === 'yes')) out.push('Battery swap');
+  return out;
+}
+function stationClass(tags, connectors) {
+  const t = tags || {};
+  const car = connectors.some((c) => ['CCS', 'Type 2', 'CHAdeMO', 'Tesla', 'CCS1', 'GB/T', 'Bharat DC'].includes(c)) ||
+    t.motorcar === 'yes' || t.car === 'yes';
+  const two = connectors.some((c) => ['Socket (15A)', 'Type 3', 'Bharat AC', 'Battery swap', 'CEE socket'].includes(c)) ||
+    t.motorcycle === 'yes' || t.moped === 'yes' || t.bicycle === 'yes';
+  return { car, two };
+}
+function parseStation(el, center) {
+  const tags = el.tags || {};
+  const lat = el.lat != null ? el.lat : (el.center && el.center.lat);
+  const lng = el.lon != null ? el.lon : (el.center && el.center.lon);
+  if (lat == null || lng == null) return null;
+  const connectors = stationConnectors(tags);
+  const addr = [tags['addr:housenumber'], tags['addr:street'], tags['addr:suburb'], tags['addr:city']]
+    .filter(Boolean).join(', ');
+  return {
+    id: el.type + '/' + el.id,
+    name: tags.name || tags.operator || tags.brand || 'EV Charging Station',
+    operator: tags.operator || tags.brand || '',
+    address: addr,
+    lat, lng,
+    distanceKm: center ? haversineKm(center.lat, center.lng, lat, lng) : null,
+    connectors,
+    capacity: tags.capacity || '',
+    fee: tags.fee || '',
+    hours: tags.opening_hours || '',
+    cls: stationClass(tags, connectors)
+  };
+}
+function directionsUrl(s) {
+  return 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng;
+}
+async function overpassFetch(lat, lng, radiusKm) {
+  const q = '[out:json][timeout:25];(' +
+    'node["amenity"="charging_station"](around:' + radiusKm * 1000 + ',' + lat + ',' + lng + ');' +
+    'way["amenity"="charging_station"](around:' + radiusKm * 1000 + ',' + lat + ',' + lng + ');' +
+    'relation["amenity"="charging_station"](around:' + radiusKm * 1000 + ',' + lat + ',' + lng + ');' +
+    ');out center tags 80;';
+  const endpoints = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  let lastErr = null;
+  for (const url of endpoints) {
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(q),
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('station search failed');
+}
+async function searchStations(lat, lng, label) {
+  const status = $('stationStatus');
+  if (navigator.onLine === false) {
+    status.textContent = 'No internet. Connect to internet and tap Refresh.';
+    return;
+  }
+  status.textContent = 'Searching charging stations near ' + label + '…';
+  try {
+    let radiusKm = 10;
+    let data = await overpassFetch(lat, lng, radiusKm);
+    let stations = (data.elements || []).map((el) => parseStation(el, { lat, lng })).filter(Boolean);
+    if (stations.length < 3) {
+      radiusKm = 25;
+      data = await overpassFetch(lat, lng, radiusKm);
+      stations = (data.elements || []).map((el) => parseStation(el, { lat, lng })).filter(Boolean);
+    }
+    stations.sort((a, b) => a.distanceKm - b.distanceKm);
+    stationState = { center: { lat, lng }, label, stations, radiusKm, at: Date.now(), filter: stationState.filter };
+    storageSet(STATIONS_CACHE_KEY, JSON.stringify(stationState));
+    renderStations();
+  } catch (e) {
+    status.textContent = 'Could not load stations. Check internet and tap Refresh to try again.';
+  }
+}
+function visibleStations() {
+  if (stationState.filter === 'car') return stationState.stations.filter((s) => s.cls.car);
+  if (stationState.filter === 'two') return stationState.stations.filter((s) => s.cls.two);
+  return stationState.stations;
+}
+function renderStations() {
+  const status = $('stationStatus');
+  const list = $('stationList');
+  const all = stationState.stations;
+  const shown = visibleStations();
+  if (!stationState.center) { list.innerHTML = ''; return; }
+  if (!all.length) {
+    status.textContent = 'No charging stations found within ' + stationState.radiusKm + ' km of ' + stationState.label +
+      '. Try searching another area or city.';
+    list.innerHTML = '';
+    $('stationMap').classList.add('hidden');
+    return;
+  }
+  const when = stationState.at ? new Date(stationState.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  status.textContent = shown.length + ' station' + (shown.length === 1 ? '' : 's') + ' near ' + stationState.label +
+    ' (within ' + stationState.radiusKm + ' km' + (when ? ', updated ' + when : '') + ').' +
+    (stationState.filter !== 'all' && shown.length < all.length
+      ? ' Connector info is missing for some stations — tap All to see every station.' : '');
+  list.innerHTML = shown.map((s, i) => {
+    const meta = [];
+    if (s.operator && s.operator !== s.name) meta.push(esc(s.operator));
+    if (s.address) meta.push(esc(s.address));
+    if (s.connectors.length) meta.push('🔌 ' + esc(s.connectors.join(', ')));
+    if (s.capacity) meta.push(esc(s.capacity) + ' charging point' + (String(s.capacity) === '1' ? '' : 's'));
+    if (s.hours) meta.push('🕐 ' + esc(s.hours));
+    if (s.fee) meta.push(s.fee === 'no' ? 'Free' : 'Paid');
+    return '<div class="station-item">' +
+      '<div class="station-head"><strong>' + esc(s.name) + '</strong>' +
+      '<span class="station-dist">' + (s.distanceKm != null ? s.distanceKm.toFixed(1) + ' km' : '') + '</span></div>' +
+      (meta.length ? '<p class="station-meta">' + meta.join(' · ') + '</p>' : '') +
+      '<div class="actions station-actions">' +
+      '<a class="secondary station-dir" href="' + directionsUrl(s) + '" target="_blank" rel="noopener">🧭 Directions</a>' +
+      '<button type="button" class="secondary" data-use-station="' + i + '">Use this location</button>' +
+      '</div></div>';
+  }).join('');
+  list.querySelectorAll('[data-use-station]').forEach((btn) => {
+    btn.addEventListener('click', () => useStationLocation(shown[Number(btn.getAttribute('data-use-station'))]));
+  });
+  renderStationMap(shown);
+}
+async function renderStationMap(shown) {
+  const box = $('stationMap');
+  if (!shown.length || !stationState.center) { box.classList.add('hidden'); return; }
+  try {
+    if (!document.querySelector('link[data-leaflet]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      link.dataset.leaflet = '1';
+      document.head.appendChild(link);
+    }
+    await loadScriptOnce('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js');
+    if (typeof L === 'undefined') throw new Error('map unavailable');
+  } catch (e) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const c = stationState.center;
+  if (!stationMap) {
+    stationMap = L.map('stationMap').setView([c.lat, c.lng], 12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '© OpenStreetMap contributors'
+    }).addTo(stationMap);
+  }
+  if (stationLayer) stationLayer.remove();
+  stationLayer = L.layerGroup().addTo(stationMap);
+  L.circleMarker([c.lat, c.lng], { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 })
+    .bindPopup('You / search place').addTo(stationLayer);
+  const bounds = [[c.lat, c.lng]];
+  shown.forEach((s) => {
+    bounds.push([s.lat, s.lng]);
+    L.circleMarker([s.lat, s.lng], { radius: 9, color: '#ffffff', weight: 3, fillColor: '#07805c', fillOpacity: 1 })
+      .bindPopup('<strong>' + esc(s.name) + '</strong><br>' +
+        (s.distanceKm != null ? s.distanceKm.toFixed(1) + ' km away<br>' : '') +
+        '<a href="' + directionsUrl(s) + '" target="_blank" rel="noopener">🧭 Directions</a>')
+      .addTo(stationLayer);
+  });
+  stationMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+  setTimeout(() => stationMap.invalidateSize(), 60);
+}
+function guessProvider(s) {
+  const hay = (s.name + ' ' + s.operator).toLowerCase();
+  const rules = [
+    ['tata power', 'Tata Power EZ Charge'], ['statiq', 'Statiq'], ['chargezone', 'ChargeZone'],
+    ['zeon', 'Zeon Charging'], ['jio', 'Jio-bp Pulse'], ['bpcl', 'BPCL'], ['bharat petroleum', 'BPCL'],
+    ['iocl', 'IOCL'], ['indian oil', 'IOCL'], ['hpcl', 'HPCL'], ['hindustan petroleum', 'HPCL'],
+    ['kazam', 'Kazam'], ['relux', 'Relux Electric'], ['shell', 'Shell Recharge'],
+    ['ather', 'Ather Grid'], ['tesla', 'Tesla'], ['chargepoint', 'ChargePoint'], ['ionity', 'Ionity']
+  ];
+  for (const [needle, name] of rules) if (hay.includes(needle)) return name;
+  return '';
+}
+function useStationLocation(s) {
+  if (!s) return;
+  pickedLat = Math.round(s.lat * 1000000) / 1000000;
+  pickedLng = Math.round(s.lng * 1000000) / 1000000;
+  $('locationName').value = s.name;
+  rememberLocation(s.name);
+  $('location').value = 'outside';
+  const provider = guessProvider(s);
+  providerTouched = true;
+  if (provider) setProvider(provider);
+  else { setProvider('Other'); $('providerOther').value = s.operator || s.name; }
+  const details = $('moreDetails');
+  if (details) details.open = true;
+  $('formMessage').textContent = 'Charging station selected: ' + s.name + '. Now enter battery % and save.';
+  $('sessionForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('stationNearBtn').addEventListener('click', () => {
+  const status = $('stationStatus');
+  if (!navigator.geolocation) {
+    status.textContent = 'Location is not available on this phone. Type your area or city below and tap Search.';
+    $('stationSearchInput').focus();
+    return;
+  }
+  status.textContent = 'Finding your location…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => searchStations(pos.coords.latitude, pos.coords.longitude, 'you'),
+    () => {
+      status.textContent = 'Location permission denied. Type your area, city or PIN code below and tap Search.';
+      $('stationSearchInput').focus();
+    },
+    { timeout: 10000 }
+  );
+});
+async function stationManualSearch() {
+  const q = $('stationSearchInput').value.trim();
+  const status = $('stationStatus');
+  if (!q) { status.textContent = 'Type your area, city or PIN code first.'; return; }
+  if (navigator.onLine === false) { status.textContent = 'No internet. Connect to internet and try again.'; return; }
+  status.textContent = 'Searching place "' + q + '"…';
+  try {
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(q));
+    const data = await res.json();
+    if (!data.length) { status.textContent = 'Place not found. Try area name with city, e.g. "Anna Nagar, Chennai".'; return; }
+    const label = data[0].display_name.split(',').slice(0, 2).join(',');
+    searchStations(Number(data[0].lat), Number(data[0].lon), label);
+  } catch (e) {
+    status.textContent = 'Could not search that place. Check internet and try again.';
+  }
+}
+$('stationSearchBtn').addEventListener('click', stationManualSearch);
+$('stationSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stationManualSearch(); } });
+$('stationRefreshBtn').addEventListener('click', () => {
+  if (stationState.center) searchStations(stationState.center.lat, stationState.center.lng, stationState.label);
+  else $('stationNearBtn').click();
+});
+document.querySelectorAll('[data-station-filter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    stationState.filter = btn.getAttribute('data-station-filter');
+    document.querySelectorAll('[data-station-filter]').forEach((b) =>
+      b.classList.toggle('active', b === btn));
+    if (stationState.center) renderStations();
+  });
+});
+// Show last results instantly if they are less than 6 hours old.
+(function restoreStations() {
+  try {
+    const cached = JSON.parse(storageGet(STATIONS_CACHE_KEY) || 'null');
+    if (cached && cached.center && Date.now() - cached.at < 6 * 3600 * 1000) {
+      stationState = Object.assign(stationState, cached);
+      document.querySelectorAll('[data-station-filter]').forEach((b) =>
+        b.classList.toggle('active', b.getAttribute('data-station-filter') === stationState.filter));
+      renderStations();
+    }
+  } catch (e) { /* ignore bad cache */ }
+})();
+window.EVStations = { haversineKm, parseStation, stationConnectors, directionsUrl, searchStations, guessProvider };
+
+
 resetForm();
 
 // Settings panel: hidden until the user taps the Settings button at the bottom.
@@ -1308,7 +1595,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '2.8';
+const APP_VERSION = '2.9';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {

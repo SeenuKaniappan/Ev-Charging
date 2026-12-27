@@ -180,3 +180,20 @@ textarea:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 4px rgba(
 
 .export-card h2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .export-card h2 .premium-badge{font-size:11px;padding:4px 10px}
+
+/* Find Charging Stations */
+.station-main-actions{display:flex;gap:10px;flex-wrap:wrap}
+.station-main-actions .primary{flex:1}
+.station-search{display:flex;gap:10px;margin:12px 0}
+.station-search input{flex:1;min-width:0}
+.station-filters{margin:4px 0 10px}
+.station-chip{padding:8px 15px}
+.station-chip.active{background:var(--green,#07805c);color:#fff;border-color:var(--green,#07805c)}
+#stationMap{height:300px;border-radius:16px;border:1px solid var(--border);margin:12px 0;background:#e8efe9;z-index:0}
+.station-item{border:1px solid rgba(221,232,225,.9);border-radius:16px;padding:14px;margin:10px 0;background:#fbfefd}
+.station-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.station-dist{color:var(--green-dark,#065f46);font-weight:800;white-space:nowrap}
+.station-meta{color:var(--muted);margin:6px 0 10px;font-size:14px}
+.station-actions{display:flex;gap:10px;flex-wrap:wrap}
+.station-dir{display:inline-flex;align-items:center;text-decoration:none}
+.station-note{margin-top:12px}

@@ -249,6 +249,28 @@
     <ul id="lastSix" class="simple-list"></ul>
   </section>
 
+  <section class="card stations-card" id="stationsCard">
+    <h2>⚡ Find Charging Stations</h2>
+    <p class="hint">Find nearby EV charging stations for car, scooter and bike. Free for everyone.</p>
+    <div class="actions station-main-actions">
+      <button type="button" id="stationNearBtn" class="primary">📍 Stations near me</button>
+      <button type="button" id="stationRefreshBtn" class="secondary">🔄 Refresh</button>
+    </div>
+    <div class="station-search">
+      <input type="search" id="stationSearchInput" placeholder="Or type area, city or PIN code" autocomplete="off" aria-label="Search area, city or PIN code">
+      <button type="button" id="stationSearchBtn" class="secondary">Search</button>
+    </div>
+    <div class="chips station-filters" role="group" aria-label="Station filter">
+      <button type="button" class="chip station-chip active" data-station-filter="all">All</button>
+      <button type="button" class="chip station-chip" data-station-filter="car">🚗 Car (CCS / Type 2)</button>
+      <button type="button" class="chip station-chip" data-station-filter="two">🛵 Scooter / Bike</button>
+    </div>
+    <p id="stationStatus" class="message" role="status">Tap "Stations near me" to see charging stations around you.</p>
+    <div id="stationMap" class="hidden" aria-label="Map of nearby charging stations"></div>
+    <div id="stationList"></div>
+    <p class="hint station-note">Station data from OpenStreetMap. Connector info may be missing for some stations. Availability and price may change — please check before going.</p>
+  </section>
+
   <section class="card">
     <h2>History</h2>
     <div id="history"></div>
