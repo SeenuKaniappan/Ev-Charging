@@ -744,8 +744,8 @@ function renderFinish() {
       scheduleDriveAutoSync();
       renderAll();
       cancelReminder(s.id);
-      $('formMessage').textContent = 'Session finished: +' + (endSoc - s.startSoc) + '% · ' +
-        fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.';
+      showHomeMessage('✅ Session finished: +' + (endSoc - s.startSoc) + '% · ' +
+        fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.');
     });
   });
   panel.querySelectorAll('.finish-snooze-btn').forEach((btn) => {
@@ -960,8 +960,10 @@ function syncReminderForm() {
 }
 function readReminderForm() {
   const enabled = !!($('reminderEnabled') && $('reminderEnabled').checked);
-  const mins = reminderCustom ? Number($('reminderCustomMin').value) : reminderDurationMin;
-  return { enabled: enabled, durationMin: isFinite(mins) && mins > 0 ? Math.round(mins) : null };
+  const raw = reminderCustom ? $('reminderCustomMin').value : reminderDurationMin;
+  const mins = Number(raw);
+  const valid = raw !== '' && raw != null && isFinite(mins) && Number.isInteger(mins) && mins >= 1 && mins <= 10080;
+  return { enabled: enabled, durationMin: valid ? mins : null, invalid: enabled && !valid, custom: reminderCustom };
 }
 function resetReminderForm() {
   reminderDurationMin = 60; reminderCustom = false;
@@ -1316,25 +1318,53 @@ function ensureAddDefaults() {
   if (!$('startTime').value || !isValidTimeStr($('startTime').value)) $('startTime').value = localTimeStr(d);
 }
 function clearFieldErrors() {
-  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc'].forEach((id) => {
+  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride'].forEach((id) => {
     const el = $(id);
     if (el) { el.classList.remove('field-error'); el.removeAttribute('aria-invalid'); }
   });
 }
-function showFormError(err) {
+function showFormError(err, fieldIdOverride) {
   clearFieldErrors();
-  $('formMessage').textContent = err;
-  const fieldId = /date/i.test(err) ? 'date'
-    : /start time/i.test(err) ? 'startTime'
-    : /end time/i.test(err) ? 'endTime'
-    : /end battery/i.test(err) ? 'endSoc'
-    : /start battery/i.test(err) ? 'startSoc' : null;
-  if (!fieldId) return;
-  const el = $(fieldId);
-  el.classList.add('field-error');
-  el.setAttribute('aria-invalid', 'true');
+  const msg = $('formMessage');
+  msg.textContent = err;
+  msg.classList.add('error');
+  let fieldId = fieldIdOverride || null;
+  if (!fieldId && /both end time and end battery/i.test(err)) {
+    fieldId = $('endTime').value && !$('endSoc').value ? 'endSoc' : 'endTime';
+  }
+  if (!fieldId) {
+    fieldId = /reminder minutes/i.test(err) ? 'reminderCustomMin'
+      : /date/i.test(err) ? 'date'
+      : /start time/i.test(err) ? 'startTime'
+      : /end time/i.test(err) ? 'endTime'
+      : /end battery/i.test(err) ? 'endSoc'
+      : /start battery/i.test(err) ? 'startSoc'
+      : /odometer/i.test(err) ? 'odometerKm'
+      : /actual units/i.test(err) ? 'unitsOverride'
+      : /total cost/i.test(err) ? 'totalCostOverride' : null;
+  }
+  const el = fieldId ? $(fieldId) : msg;
+  if (!el) return;
+  if (fieldId) {
+    el.classList.add('field-error');
+    el.setAttribute('aria-invalid', 'true');
+  }
   try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-  try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+  if (fieldId) {
+    try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+  }
+}
+function showHomeMessage(text) {
+  const homeMsg = $('homeMessage');
+  if (homeMsg) {
+    homeMsg.textContent = text;
+    homeMsg.classList.remove('hidden');
+  }
+  const formMsg = $('formMessage');
+  if (formMsg) {
+    formMsg.textContent = text;
+    formMsg.classList.remove('error');
+  }
 }
 $('sessionForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1345,7 +1375,7 @@ $('sessionForm').addEventListener('submit', (e) => {
   if (v.locationName) rememberLocation(v.locationName);
   const reminderChoice = readReminderForm();
   if (reminderChoice.enabled && v.endSoc == null && !reminderChoice.durationMin) {
-    showFormError('Enter reminder minutes, or turn off Remind me.'); return;
+    showFormError('Enter reminder minutes (1 to 10080), or turn off Remind me.', 'reminderCustomMin'); return;
   }
   if (editingId != null) {
     const existing = sessions.find((x) => x.id === editingId);
@@ -1363,7 +1393,8 @@ $('sessionForm').addEventListener('submit', (e) => {
     scheduleDriveAutoSync();
     cancelEdit();
     renderAll();
-    $('formMessage').textContent = 'Session updated.';
+    showHomeMessage('✅ Session updated.');
+    showScreen('home');
   } else {
     const s = buildSession(v, null);
     sessions.push(s);
@@ -1376,10 +1407,11 @@ $('sessionForm').addEventListener('submit', (e) => {
     const finished = s.endSoc != null;
     resetForm();
     renderAll();
-    $('formMessage').textContent = finished
-      ? 'Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + fmtMoney(s.costInr) + '.'
-      : 'Charging started. Finish it later from the panel at the top.' +
-        (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '');
+    showHomeMessage(finished
+      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + fmtMoney(s.costInr) + '.'
+      : '✅ Charging started. Finish it later from the panel below.' +
+        (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : ''));
+    showScreen('home');
   }
 });
 $('cancelEditBtn').addEventListener('click', cancelEdit);
@@ -2577,7 +2609,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.13';
+const APP_VERSION = '3.14';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----

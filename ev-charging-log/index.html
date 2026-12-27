@@ -60,6 +60,7 @@
     <h1>Hello 👋</h1>
     <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
   </div>
+  <p id="homeMessage" class="message home-message hidden" role="status"></p>
   <section id="reminderCard" class="card reminder-card hidden" aria-live="polite"></section>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
   <div id="homeVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter by vehicle"></div>
@@ -110,7 +111,7 @@
     <div class="field-label">Vehicle</div>
     <div class="chips vehicle-chips" id="addVehicleChips" role="group" aria-label="Choose vehicle"></div>
     <p class="hint" id="vehicleChipHint"></p>
-    <form id="sessionForm">
+    <form id="sessionForm" novalidate>
       <label>Date
         <input type="date" id="date" required>
       </label>
