@@ -2,6 +2,24 @@
 
 const SESSIONS_KEY = 'evChargingLog.sessions.v1';
 const SETTINGS_KEY = 'evChargingLog.settings.v1';
+// Safe storage: localStorage throws in some contexts (iPhone test file opened
+// from Files/chat preview = opaque/file origin, private mode, blocked storage).
+// Never let that break the app — fall back to in-memory storage for the session.
+const memoryStore = {};
+let storagePersistent = true;
+function storageGet(key) {
+  try { return localStorage.getItem(key); }
+  catch (e) { storagePersistent = false; return Object.prototype.hasOwnProperty.call(memoryStore, key) ? memoryStore[key] : null; }
+}
+function storageSet(key, value) {
+  memoryStore[key] = value;
+  try { localStorage.setItem(key, value); return true; }
+  catch (e) { storagePersistent = false; return false; }
+}
+function storageRemove(key) {
+  delete memoryStore[key];
+  try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
+}
 const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '' };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
@@ -80,13 +98,15 @@ const $ = (id) => document.getElementById(id);
 
 function load(key, fallback) {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = storageGet(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch (e) { return fallback; }
 }
 function saveAll() {
-  localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  // Returns false if persistent storage is unavailable; never throws.
+  const a = storageSet(SESSIONS_KEY, JSON.stringify(sessions));
+  const b = storageSet(SETTINGS_KEY, JSON.stringify(settings));
+  return a && b;
 }
 function round2(n) { return Math.round(n * 100) / 100; }
 function fmtMoney(n) {
@@ -234,7 +254,8 @@ function buildSession(v, existing) {
     unitsOverride: v.unitsOverride != null ? v.unitsOverride : null,
     totalCostOverride: v.totalCostOverride != null ? v.totalCostOverride : null,
     latitude: v.latitude != null ? v.latitude : null,
-    longitude: v.longitude != null ? v.longitude : null
+    longitude: v.longitude != null ? v.longitude : null,
+    updatedAt: Date.now()
   };
 }
 
@@ -299,6 +320,7 @@ function renderFinish() {
       updated.id = s.id;
       sessions = sessions.map((x) => (x.id === id ? updated : x));
       saveAll();
+      scheduleDriveAutoSync();
       renderAll();
       $('formMessage').textContent = 'Session finished: +' + (endSoc - s.startSoc) + '% · ' +
         fmtNum(updated.unitsKwh) + ' units · ' + fmtMoney(updated.costInr) + '.';
@@ -409,6 +431,7 @@ function renderHistory() {
       sessions = sessions.filter((x) => x.id !== id);
       if (editingId === id) cancelEdit();
       saveAll();
+      scheduleDriveAutoSync();
       renderAll();
     });
   });
@@ -439,6 +462,7 @@ function resetForm() {
   $('note').value = '';
   $('scanMessage').textContent = '';
   $('mapMessage').textContent = '';
+  hideLocSuggestions();
   $('moreDetails').open = false;
   renderSavedLocations();
 }
@@ -496,6 +520,7 @@ $('sessionForm').addEventListener('submit', (e) => {
     const updated = buildSession(v, existing);
     sessions = sessions.map((x) => (x.id === editingId ? updated : x));
     saveAll();
+    scheduleDriveAutoSync();
     cancelEdit();
     renderAll();
     $('formMessage').textContent = 'Session updated.';
@@ -503,6 +528,7 @@ $('sessionForm').addEventListener('submit', (e) => {
     const s = buildSession(v, null);
     sessions.push(s);
     saveAll();
+    scheduleDriveAutoSync();
     const finished = s.endSoc != null;
     resetForm();
     renderAll();
@@ -524,15 +550,37 @@ $('nextMonth').addEventListener('click', () => {
   viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } renderSummary();
 });
 
-function buildCarOptions(sel, withPlaceholder) {
+const CUSTOM_BRAND = '__custom_brand__';
+function allBrands() { return EV_MODELS.map(([brand]) => brand).sort((a, b) => a.localeCompare(b)); }
+function brandOfModel(name) {
+  for (const [brand, models] of EV_MODELS) if (models.some(([n]) => n === name)) return brand;
+  return null;
+}
+function buildBrandOptions(sel) {
   sel.innerHTML = '';
-  if (withPlaceholder) {
-    const ph = document.createElement('option');
-    ph.value = '';
-    ph.textContent = 'Select your car model';
-    sel.appendChild(ph);
-  }
-  EV_MODELS.forEach(([brand, models]) => {
+  const ph = document.createElement('option');
+  ph.value = ''; ph.textContent = 'Select brand';
+  sel.appendChild(ph);
+  allBrands().forEach((brand) => {
+    const opt = document.createElement('option');
+    opt.value = brand; opt.textContent = brand;
+    sel.appendChild(opt);
+  });
+  const custom = document.createElement('option');
+  custom.value = CUSTOM_BRAND; custom.textContent = 'Custom / Other';
+  sel.appendChild(custom);
+}
+function buildCarOptions(sel, withPlaceholder, brandFilter) {
+  sel.innerHTML = '';
+  const ph = document.createElement('option');
+  ph.value = '';
+  ph.textContent = brandFilter && brandFilter !== CUSTOM_BRAND
+    ? 'Select ' + brandFilter + ' model' : 'Select your car model';
+  sel.appendChild(ph);
+  const groups = brandFilter && brandFilter !== CUSTOM_BRAND
+    ? EV_MODELS.filter(([brand]) => brand === brandFilter)
+    : [...EV_MODELS].sort((a, b) => a[0].localeCompare(b[0]));
+  groups.forEach(([brand, models]) => {
     const group = document.createElement('optgroup');
     group.label = brand;
     models.forEach(([name, kwh]) => {
@@ -548,20 +596,150 @@ function buildCarOptions(sel, withPlaceholder) {
   custom.textContent = 'Custom / Other (type your car name)';
   sel.appendChild(custom);
 }
+// Shared brand + model + auto-suggest picker (first-run and Settings).
+// onSelect(modelValue) fires when a model (or Custom) is chosen.
+function setupCarPicker(ids, onSelect) {
+  const search = $(ids.search), brandSel = $(ids.brand), modelSel = $(ids.model), sugg = $(ids.suggestions);
+  buildBrandOptions(brandSel);
+  buildCarOptions(modelSel, true, '');
+
+  function hideSuggestions() { sugg.classList.add('hidden'); sugg.innerHTML = ''; }
+  function chooseBrand(brand) {
+    brandSel.value = brand;
+    if (brand === CUSTOM_BRAND) {
+      buildCarOptions(modelSel, true, '');
+      modelSel.value = CUSTOM_MODEL;
+      onSelect(CUSTOM_MODEL);
+    } else {
+      buildCarOptions(modelSel, true, brand);
+      modelSel.value = '';
+    }
+    hideSuggestions();
+  }
+  function chooseModel(name) {
+    const brand = brandOfModel(name);
+    if (brand) brandSel.value = brand;
+    buildCarOptions(modelSel, true, brand || '');
+    modelSel.value = name;
+    search.value = name;
+    hideSuggestions();
+    onSelect(name);
+  }
+  function renderSuggestions() {
+    const q = search.value.trim().toLowerCase();
+    if (!q) { hideSuggestions(); return; }
+    const items = [];
+    allBrands().forEach((brand) => {
+      if (brand.toLowerCase().includes(q)) {
+        const count = EV_MODELS.find(([b]) => b === brand)[1].length;
+        items.push({ type: 'brand', value: brand, label: brand, meta: count + (count === 1 ? ' model' : ' models') });
+      }
+    });
+    EV_MODELS.forEach(([brand, models]) => models.forEach(([name, kwh]) => {
+      if (name.toLowerCase().includes(q) || brand.toLowerCase().includes(q)) {
+        items.push({ type: 'model', value: name, label: name, meta: kwh + ' kWh' });
+      }
+    }));
+    const shown = items.slice(0, 8);
+    if (!shown.length) {
+      sugg.innerHTML = '<div class="car-suggestion"><span>No matching brand or model</span><small>Try Custom / Other</small></div>';
+      sugg.classList.remove('hidden');
+      return;
+    }
+    sugg.innerHTML = shown.map((it) =>
+      '<button type="button" class="car-suggestion" role="option" data-sugg-type="' + it.type +
+      '" data-sugg-value="' + esc(it.value) + '"><span>' + esc(it.label) +
+      ' <span class="sugg-tag">' + (it.type === 'brand' ? 'Brand' : 'Model') + '</span></span><small>' +
+      esc(it.meta) + '</small></button>').join('');
+    sugg.classList.remove('hidden');
+    sugg.querySelectorAll('[data-sugg-value]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.getAttribute('data-sugg-type') === 'brand') {
+          search.value = btn.getAttribute('data-sugg-value');
+          chooseBrand(btn.getAttribute('data-sugg-value'));
+        } else {
+          chooseModel(btn.getAttribute('data-sugg-value'));
+        }
+      });
+    });
+  }
+  search.addEventListener('input', renderSuggestions);
+  search.addEventListener('focus', renderSuggestions);
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const first = sugg.querySelector('[data-sugg-value]');
+      if (first) { e.preventDefault(); first.click(); }
+    }
+    if (e.key === 'Escape') hideSuggestions();
+  });
+  document.addEventListener('click', (e) => {
+    if (!sugg.contains(e.target) && e.target !== search) hideSuggestions();
+  });
+  brandSel.addEventListener('change', () => chooseBrand(brandSel.value));
+  modelSel.addEventListener('change', () => {
+    const value = modelSel.value;
+    if (!value) return;
+    if (value === CUSTOM_MODEL) { brandSel.value = CUSTOM_BRAND; onSelect(CUSTOM_MODEL); return; }
+    const brand = brandOfModel(value);
+    if (brand) brandSel.value = brand;
+    search.value = value;
+    onSelect(value);
+  });
+  return {
+    // Pre-fill from a saved model name (or CUSTOM_MODEL) without firing onSelect.
+    setValue(modelValue) {
+      buildBrandOptions(brandSel);
+      if (modelValue === CUSTOM_MODEL) {
+        brandSel.value = CUSTOM_BRAND;
+        buildCarOptions(modelSel, true, '');
+        modelSel.value = CUSTOM_MODEL;
+      } else if (modelValue && brandOfModel(modelValue)) {
+        brandSel.value = brandOfModel(modelValue);
+        buildCarOptions(modelSel, true, brandSel.value);
+        modelSel.value = modelValue;
+      } else {
+        brandSel.value = '';
+        buildCarOptions(modelSel, true, '');
+        modelSel.value = '';
+      }
+    },
+    chooseModel, chooseBrand
+  };
+}
 function renderCarLine() {
   const name = settings.carName || 'Custom / Other';
   $('carLine').textContent = name + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh';
 }
+let settingsPicker = null;
 function syncCarFields() {
   const isCustom = settings.carModel === CUSTOM_MODEL;
-  $('carModel').value = isCustom ? CUSTOM_MODEL : settings.carModel;
-  if ($('carModel').value !== settings.carModel) $('carModel').value = CUSTOM_MODEL;
+  if (settingsPicker) settingsPicker.setValue(isCustom ? CUSTOM_MODEL : settings.carModel);
   $('customCarWrap').classList.toggle('hidden', !isCustom);
   $('customCarName').value = settings.customCarName || '';
   renderCarLine();
 }
 function fillSettings() {
-  buildCarOptions($('carModel'), false);
+  if (!settingsPicker) {
+    settingsPicker = setupCarPicker(
+      { search: 'carSearch', brand: 'carBrand', model: 'carModel', suggestions: 'carSuggestions' },
+      (value) => {
+        if (value === CUSTOM_MODEL) {
+          settings.carModel = CUSTOM_MODEL;
+          settings.customCarName = $('customCarName').value.trim();
+          settings.carName = settings.customCarName || 'Custom / Other';
+          settings.batteryKwh = Number($('batteryKwh').value) || settings.batteryKwh;
+        } else {
+          settings.carModel = value;
+          settings.carName = value;
+          settings.batteryKwh = modelKwh(value);
+          $('batteryKwh').value = settings.batteryKwh;
+        }
+        saveAll();
+        syncCarFields();
+        updatePreview();
+        $('settingsMessage').textContent = 'Car saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
+      });
+  }
   $('batteryKwh').value = settings.batteryKwh;
   $('homeTariff').value = settings.homeTariff;
   $('outsideTariff').value = settings.outsideTariff;
@@ -569,38 +747,6 @@ function fillSettings() {
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
   syncCarFields();
 }
-function filterCarOptions(searchInput, sel) {
-  const q = searchInput.value.trim().toLowerCase();
-  sel.querySelectorAll('optgroup').forEach((group) => {
-    let anyVisible = false;
-    group.querySelectorAll('option').forEach((opt) => {
-      const show = !q || opt.textContent.toLowerCase().includes(q) || group.label.toLowerCase().includes(q);
-      opt.hidden = !show;
-      if (show) anyVisible = true;
-    });
-    group.hidden = !anyVisible;
-  });
-}
-$('carSearch').addEventListener('input', () => filterCarOptions($('carSearch'), $('carModel')));
-$('carModel').addEventListener('change', () => {
-  const value = $('carModel').value;
-  if (value === CUSTOM_MODEL) {
-    settings.carModel = CUSTOM_MODEL;
-    settings.customCarName = $('customCarName').value.trim();
-    settings.carName = settings.customCarName || 'Custom / Other';
-    // Keep the battery kWh already typed below for custom cars.
-    settings.batteryKwh = Number($('batteryKwh').value) || settings.batteryKwh;
-  } else {
-    settings.carModel = value;
-    settings.carName = value;
-    settings.batteryKwh = modelKwh(value);
-    $('batteryKwh').value = settings.batteryKwh;
-  }
-  saveAll();
-  syncCarFields();
-  updatePreview();
-  $('settingsMessage').textContent = 'Car saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
-});
 $('customCarName').addEventListener('input', () => {
   if (settings.carModel !== CUSTOM_MODEL) return;
   settings.customCarName = $('customCarName').value.trim();
@@ -623,7 +769,11 @@ $('batteryKwh').addEventListener('change', () => {
 });
 $('settingsForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const selectedModel = $('carModel').value;
+  const selectedModel = $('carModel').value || settings.carModel;
+  if (!$('carModel').value) {
+    $('settingsMessage').textContent = 'Please select a car model for the chosen brand, or keep your current car.';
+    return;
+  }
   const customName = $('customCarName').value.trim();
   settings = {
     batteryKwh: Number($('batteryKwh').value) || DEFAULT_SETTINGS.batteryKwh,
@@ -637,22 +787,22 @@ $('settingsForm').addEventListener('submit', (e) => {
   };
   syncCarFields();
   saveAll();
+  scheduleDriveAutoSync();
   $('settingsMessage').textContent = 'Settings saved. Already-saved sessions keep their original cost.';
   updatePreview();
 });
 
 function setupFirstRun() {
-  buildCarOptions($('firstCarModel'), true);
-  $('firstCarModel').value = '';
   document.body.classList.add('first-run-active');
   $('firstRun').classList.remove('hidden');
-  $('firstCarSearch').addEventListener('input', () => filterCarOptions($('firstCarSearch'), $('firstCarModel')));
-  $('firstCarModel').addEventListener('change', () => {
-    const value = $('firstCarModel').value;
-    $('firstCustomWrap').classList.toggle('hidden', value !== CUSTOM_MODEL);
-    if (value && value !== CUSTOM_MODEL) $('firstBatteryKwh').value = modelKwh(value);
-    $('firstMessage').textContent = '';
-  });
+  const picker = setupCarPicker(
+    { search: 'firstCarSearch', brand: 'firstCarBrand', model: 'firstCarModel', suggestions: 'firstCarSuggestions' },
+    (value) => {
+      $('firstCustomWrap').classList.toggle('hidden', value !== CUSTOM_MODEL);
+      if (value && value !== CUSTOM_MODEL) $('firstBatteryKwh').value = modelKwh(value);
+      $('firstMessage').textContent = '';
+    });
+  picker.setValue('');
   $('firstContinueBtn').addEventListener('click', () => {
     const value = $('firstCarModel').value;
     const kwh = Number($('firstBatteryKwh').value);
@@ -675,11 +825,19 @@ function setupFirstRun() {
       settings.customCarName = '';
     }
     settings.batteryKwh = kwh;
-    saveAll();
+    const saved = saveAll();
+    // Always enter the app, even if saving or a render step fails.
     document.body.classList.remove('first-run-active');
     $('firstRun').classList.add('hidden');
-    fillSettings();
-    renderAll();
+    try { fillSettings(); } catch (e) { console.error('fillSettings failed', e); }
+    try { renderAll(); } catch (e) { console.error('renderAll failed', e); }
+    if (!saved) {
+      $('formMessage').textContent =
+        'Note: this phone/browser is not allowing the app to save data permanently ' +
+        '(this can happen when the test file is opened from Files or a chat preview). ' +
+        'You can use the app now, but entries may not remain after closing. ' +
+        'Install the app / add it to Home Screen for permanent saving.';
+    }
   });
 }
 
@@ -735,8 +893,8 @@ function rememberLocation(name) {
   if (!clean) return;
   if (!savedLocations.some((x) => x.toLowerCase() === clean.toLowerCase())) {
     savedLocations.push(clean);
-    localStorage.setItem(LOCATIONS_KEY, JSON.stringify(savedLocations));
-  }
+    storageSet(LOCATIONS_KEY, JSON.stringify(savedLocations));
+    }
   renderSavedLocations();
 }
 function renderSavedLocations() {
@@ -759,11 +917,110 @@ function renderSavedLocations() {
       e.stopPropagation();
       const name = btn.getAttribute('data-loc-del');
       savedLocations = savedLocations.filter((x) => x !== name);
-      localStorage.setItem(LOCATIONS_KEY, JSON.stringify(savedLocations));
-      renderSavedLocations();
+      storageSet(LOCATIONS_KEY, JSON.stringify(savedLocations));
+          renderSavedLocations();
     });
   });
 }
+
+// ---------- Location auto-suggest popup (saved + OpenStreetMap Nominatim) ----------
+let locSuggestTimer = null;
+let locSuggestSeq = 0;
+let locSuggestItems = [];
+function hideLocSuggestions() {
+  locSuggestSeq++;
+  locSuggestItems = [];
+  const box = $('locationSuggestions');
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+function locShortName(item) {
+  const a = item.address || {};
+  let name = item.name || (item.display_name ? item.display_name.split(',')[0].trim() : '');
+  const area = a.city || a.town || a.village || a.suburb || a.county || '';
+  if (name && area && name.toLowerCase() !== area.toLowerCase() &&
+      name.toLowerCase().indexOf(area.toLowerCase()) === -1) {
+    name = name + ', ' + area;
+  }
+  return name;
+}
+function renderLocSuggestions(savedMatches, onlineItems, note) {
+  const box = $('locationSuggestions');
+  locSuggestItems = savedMatches.map((name) => ({ name: name, lat: null, lng: null, saved: true }))
+    .concat(onlineItems);
+  if (!locSuggestItems.length && !note) { hideLocSuggestions(); return; }
+  let html = locSuggestItems.map((it, i) =>
+    '<button type="button" class="loc-suggestion" role="option" data-loc-sugg="' + i + '">' +
+    '<span><span class="loc-main">📍 ' + esc(it.name) + '</span>' +
+    (it.sub ? '<span class="loc-sub">' + esc(it.sub) + '</span>' : '') + '</span>' +
+    (it.saved ? '<span class="sugg-tag">Saved</span>' : '') + '</button>'
+  ).join('');
+  if (note) html += '<div class="loc-note">' + esc(note) + '</div>';
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+  box.querySelectorAll('[data-loc-sugg]').forEach((btn) => {
+    btn.addEventListener('click', () => pickLocSuggestion(Number(btn.getAttribute('data-loc-sugg'))));
+  });
+}
+function pickLocSuggestion(index) {
+  const it = locSuggestItems[index];
+  if (!it) return;
+  $('locationName').value = it.name;
+  pickedLat = it.lat != null ? Math.round(it.lat * 1000000) / 1000000 : null;
+  pickedLng = it.lng != null ? Math.round(it.lng * 1000000) / 1000000 : null;
+  hideLocSuggestions();
+  if (!it.saved) rememberLocation(it.name);
+}
+async function fetchLocSuggestions(q, savedMatches) {
+  const seq = ++locSuggestSeq;
+  if (navigator.onLine === false) {
+    renderLocSuggestions(savedMatches, [], 'Online suggestions need internet. You can type your own location name.');
+    return;
+  }
+  renderLocSuggestions(savedMatches, [], 'Searching places…');
+  try {
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&addressdetails=1&q=' +
+      encodeURIComponent(q));
+    if (!res.ok) throw new Error('search failed');
+    const data = await res.json();
+    if (seq !== locSuggestSeq || $('locationName').value.trim() !== q) return; // stale
+    const items = (Array.isArray(data) ? data : []).map((item) => ({
+      name: locShortName(item),
+      sub: item.display_name || '',
+      lat: item.lat != null ? Number(item.lat) : null,
+      lng: item.lon != null ? Number(item.lon) : null,
+      saved: false
+    })).filter((it) => it.name);
+    renderLocSuggestions(savedMatches, items,
+      items.length ? '' : 'No places found. You can type your own location name.');
+  } catch (e) {
+    if (seq !== locSuggestSeq) return;
+    renderLocSuggestions(savedMatches, [], 'Online suggestions need internet. You can type your own location name.');
+  }
+}
+$('locationName').addEventListener('input', () => {
+  const q = $('locationName').value.trim();
+  pickedLat = null; pickedLng = null; // typing a name manually clears any picked pin
+  clearTimeout(locSuggestTimer);
+  if (q.length < 3) { hideLocSuggestions(); return; }
+  const savedMatches = savedLocations.filter((x) => x.toLowerCase().indexOf(q.toLowerCase()) !== -1);
+  locSuggestTimer = setTimeout(() => fetchLocSuggestions(q, savedMatches), 350);
+});
+$('locationName').addEventListener('keydown', (e) => {
+  const box = $('locationSuggestions');
+  const open = box && !box.classList.contains('hidden');
+  if (e.key === 'Escape' && open) { hideLocSuggestions(); }
+  if (e.key === 'Enter' && open && locSuggestItems.length) {
+    e.preventDefault();
+    pickLocSuggestion(0);
+  }
+});
+document.addEventListener('click', (e) => {
+  const box = $('locationSuggestions');
+  if (box && !box.classList.contains('hidden') &&
+      !box.contains(e.target) && e.target !== $('locationName')) {
+    hideLocSuggestions();
+  }
+});
 
 // ---------- Scan receipt (Premium, OCR via Tesseract.js CDN) ----------
 const PROVIDER_ALIASES = [
@@ -955,6 +1212,20 @@ $('mapUseBtn').addEventListener('click', () => {
 
 
 resetForm();
+
+// Settings panel: hidden until the user taps the Settings button at the bottom.
+$('settingsBtn').addEventListener('click', () => {
+  const panel = $('settingsSection');
+  const opening = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !opening);
+  $('settingsBtn').setAttribute('aria-expanded', opening ? 'true' : 'false');
+  $('settingsBtn').textContent = opening ? '⚙️ Close Settings' : '⚙️ Settings';
+  if (opening) {
+    fillSettings();
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
+
 fillSettings();
 renderAll();
 if (isFirstRun) setupFirstRun();
@@ -963,4 +1234,552 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   });
+}
+
+// ---- Premium panel + Support & Feedback (v1.5) ----
+const APP_VERSION = '2.6';
+const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
+
+function togglePanel(btn, panel, onOpen) {
+  const opening = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !opening);
+  if (btn) btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  if (opening) {
+    if (onOpen) onOpen();
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  return opening;
+}
+
+function renderPremiumReports() {
+  const box = $('premiumReports');
+  const done = sessions.filter((s) => s.costInr != null && s.unitsKwh > 0);
+  if (!done.length) {
+    box.innerHTML = 'Add charging sessions and your <strong>provider-wise report</strong> and ' +
+      '<strong>Home vs Outside comparison</strong> will appear here from your own data.';
+    return;
+  }
+  const byProvider = {};
+  done.forEach((s) => {
+    const name = providerLabel(s) || (s.location === 'home' ? 'Home' : 'Outside');
+    if (!byProvider[name]) byProvider[name] = { cost: 0, units: 0, count: 0 };
+    byProvider[name].cost += s.costInr;
+    byProvider[name].units += s.unitsKwh;
+    byProvider[name].count++;
+  });
+  const providers = Object.keys(byProvider).map((name) => {
+    const v = byProvider[name];
+    return { name, cost: round2(v.cost), units: round2(v.units), count: v.count, perKwh: round2(v.cost / v.units) };
+  }).sort((a, b) => a.perKwh - b.perKwh);
+  const split = (loc) => {
+    const rows = done.filter((s) => s.location === loc);
+    const cost = round2(rows.reduce((a, s) => a + s.costInr, 0));
+    const units = round2(rows.reduce((a, s) => a + s.unitsKwh, 0));
+    return { cost, units, count: rows.length, perKwh: units > 0 ? round2(cost / units) : null };
+  };
+  const home = split('home'), outside = split('outside');
+  const line = (label, v) => v.count
+    ? label + ': <strong>' + fmtMoney(v.cost) + '</strong> · ' + fmtNum(v.units) + ' kWh · ' +
+      v.count + ' sessions · ' + fmtMoney(v.perKwh) + '/kWh'
+    : label + ': no sessions yet';
+  box.innerHTML =
+    '<strong>🏷️ Provider-wise cost</strong> (cheapest first)<ul>' +
+    providers.map((p) => '<li>' + esc(p.name) + ' — <strong>' + fmtMoney(p.perKwh) + '/kWh</strong> · ' +
+      fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' kWh · ' + p.count + ' sessions</li>').join('') +
+    '</ul><strong>🏠 Home vs Outside</strong><br>' + line('Home', home) + '<br>' + line('Outside', outside);
+}
+
+$('premiumBanner').addEventListener('click', () =>
+  togglePanel($('premiumBanner'), $('premiumSection'), renderPremiumReports));
+
+$('getPremiumBtn').addEventListener('click', () => {
+  $('premiumMessage').textContent =
+    'Premium is ₹150 one-time with lifetime validity. Payment will be through Google Play when the app is published. ' +
+    'In this test version, Premium features already in the app keep working for you to try.';
+});
+
+function openFeedback() {
+  const panel = $('feedbackSection');
+  if (panel.classList.contains('hidden')) {
+    togglePanel($('supportBtn'), panel);
+  } else {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+$('supportBtn').addEventListener('click', () => togglePanel($('supportBtn'), $('feedbackSection')));
+$('premiumSupportBtn').addEventListener('click', openFeedback);
+
+let fbRating = 0;
+document.querySelectorAll('#fbStars button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    fbRating = Number(btn.getAttribute('data-star'));
+    document.querySelectorAll('#fbStars button').forEach((b) => {
+      const on = Number(b.getAttribute('data-star')) <= fbRating;
+      b.classList.toggle('on', on);
+      b.textContent = on ? '★' : '☆';
+    });
+  });
+});
+
+function feedbackText() {
+  const name = $('fbName').value.trim();
+  const lines = [
+    'EV Charging Log feedback',
+    'Type: ' + $('fbType').value,
+    'Rating: ' + (fbRating ? fbRating + ' / 5 stars' : 'Not given'),
+    'Name: ' + (name || 'Not given'),
+    'Car: ' + (settings.carName || settings.carModel || 'Not set'),
+    'App version: ' + APP_VERSION,
+    '',
+    $('fbMessage').value.trim()
+  ];
+  return lines.join('\n');
+}
+function feedbackMailto() {
+  return 'mailto:' + SUPPORT_EMAIL +
+    '?subject=' + encodeURIComponent('EV Charging Log feedback') +
+    '&body=' + encodeURIComponent(feedbackText());
+}
+function validFeedback() {
+  if (!$('fbMessage').value.trim()) {
+    $('fbStatus').textContent = 'Please type your feedback first.';
+    $('fbMessage').focus();
+    return false;
+  }
+  return true;
+}
+$('feedbackForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!validFeedback()) return;
+  $('fbStatus').textContent = 'Opening your email app… just tap Send there. If it does not open, use "Copy feedback".';
+  window.location.href = feedbackMailto();
+});
+$('fbCopyBtn').addEventListener('click', async () => {
+  if (!validFeedback()) return;
+  const text = feedbackText();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    $('fbStatus').textContent = 'Feedback copied. Paste it in WhatsApp or email to support: ' + SUPPORT_EMAIL;
+  } catch (err) {
+    $('fbStatus').textContent = 'Copy did not work. Please email your feedback to ' + SUPPORT_EMAIL;
+  }
+});
+
+// Clear stale sync state from the old v1.6/v1.7 Drive sync.
+storageRemove('evChargingLog.driveSync.v1');
+
+// ---- v2.0: Export to Google Drive (CSV via share sheet / download) ----
+// No Google sign-in or Client ID needed: the file is handed to the phone's
+// share list, where the user picks Google Drive (or WhatsApp, email, Files…).
+function csvCell(value) {
+  if (value == null) return '';
+  let text = String(value);
+  // Guard against spreadsheet formula injection from free-text fields.
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  if (/[",\n\r]/.test(text)) text = '"' + text.replace(/"/g, '""') + '"';
+  return text;
+}
+
+function buildSessionsCsv(rows) {
+  const header = [
+    'Date', 'Start Time', 'End Time', 'Location', 'Provider', 'Charging Type',
+    'Start Battery %', 'End Battery %', 'Battery Increase %', 'Units (kWh)',
+    'Cost (INR)', 'Price per kWh (INR)', 'Cost per % (INR)', 'Tariff (INR/unit)',
+    'Duration (min)', 'Odometer (km)', 'Km Since Last Charge', 'Cost per Km (INR)',
+    'Location Name', 'Latitude', 'Longitude', 'Charged to Full',
+    'Actual Units Override (kWh)', 'Actual Total Cost Override (INR)',
+    'Note', 'Session ID', 'Updated At'
+  ];
+  const odoMap = odometerStats();
+  const chrono = rows.slice().sort((a, b) =>
+    ((a.date || '') + (a.startTime || '')).localeCompare((b.date || '') + (b.startTime || '')));
+  const lines = [header.map(csvCell).join(',')];
+  chrono.forEach((s) => {
+    const finished = s.endSoc != null && s.endTime;
+    const increase = finished ? s.endSoc - s.startSoc : null;
+    const os = odoMap[s.id] || {};
+    lines.push([
+      s.date || '',
+      s.startTime || '',
+      s.endTime || '',
+      s.location === 'home' ? 'Home' : (s.location === 'outside' ? 'Outside' : (s.location || '')),
+      providerLabel(s),
+      s.chargeType === 'unsure' ? 'Not sure' : (s.chargeType || ''),
+      s.startSoc,
+      s.endSoc,
+      increase,
+      s.unitsKwh,
+      s.costInr,
+      finished && s.unitsKwh > 0 && s.costInr != null ? round2(s.costInr / s.unitsKwh) : null,
+      finished && increase > 0 && s.costInr != null ? round2(s.costInr / increase) : null,
+      s.tariffUsed,
+      s.durationMin,
+      s.odometerKm,
+      os.kmDriven != null ? os.kmDriven : null,
+      os.costPerKm != null ? os.costPerKm : null,
+      s.locationName || '',
+      s.latitude,
+      s.longitude,
+      s.chargedToFull ? 'Yes' : 'No',
+      s.unitsOverride,
+      s.totalCostOverride,
+      s.note || '',
+      s.id,
+      s.updatedAt ? new Date(s.updatedAt).toISOString() : ''
+    ].map(csvCell).join(','));
+  });
+  // BOM so Excel shows special characters correctly; CRLF line endings.
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+function exportFilename() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return 'EV-Charging-Log-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.csv';
+}
+
+function downloadCsv(filename, csv) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function exportToDrive() {
+  const msg = $('exportMessage');
+  if (!sessions.length) {
+    msg.textContent = 'No charging sessions yet — add a session first, then export.';
+    return;
+  }
+  const filename = exportFilename();
+  const csv = buildSessionsCsv(sessions);
+  const count = sessions.length + (sessions.length === 1 ? ' session' : ' sessions');
+
+  // 1) Android app: native bridge opens the Android share sheet with the file.
+  if (window.AndroidExport && typeof window.AndroidExport.shareCsv === 'function') {
+    try {
+      const result = window.AndroidExport.shareCsv(filename, csv);
+      msg.textContent = result === 'ok'
+        ? 'Choose Google Drive in the share list to save ' + filename + ' (' + count + ') in your Drive.'
+        : 'Export could not open the share list. Please try again.';
+      return;
+    } catch (err) { /* fall through to web options */ }
+  }
+
+  // 2) Browser / iPhone: Web Share API with the file attached.
+  try {
+    if (navigator.share && typeof File !== 'undefined') {
+      const file = new File([csv], filename, { type: 'text/csv' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        msg.textContent = 'Choose Google Drive in the share list to save ' + filename + ' (' + count + ') in your Drive.';
+        await navigator.share({ files: [file], title: 'EV Charging Log export' });
+        return;
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      msg.textContent = 'Export cancelled — nothing was shared.';
+      return;
+    }
+    // Any other share failure: fall back to a plain download below.
+  }
+
+  // 3) Fallback: download the CSV file.
+  try {
+    downloadCsv(filename, csv);
+    msg.textContent = filename + ' downloaded (' + count + '). Open your Downloads / Files and upload it to Google Drive.';
+  } catch (err) {
+    msg.textContent = 'Export did not work on this phone. Please try again, or use Support & Feedback below.';
+  }
+}
+
+$('exportDriveBtn').addEventListener('click', exportToDrive);
+
+// ---- v2.2: Auto Sync to Google Drive (GIS token client, drive.file scope) ----
+// One CSV file in the USER'S OWN Drive, updated after every session change.
+// Needs a Google OAuth Client ID (Advanced setup) — none is hardcoded.
+// Manual Export above remains available with no sign-in at all.
+const DRIVE_SYNC_KEY = 'evChargingLog.driveAutoSync.v2';
+const DRIVE_SYNC_FILENAME = 'EV-Charging-Log-AutoSync.csv';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+let driveSyncState = load(DRIVE_SYNC_KEY, {});
+if (!driveSyncState || typeof driveSyncState !== 'object') driveSyncState = {};
+driveSyncState = Object.assign(
+  { clientId: '', connected: false, fileId: '', lastSyncedAt: 0, pendingSync: false },
+  driveSyncState
+);
+let driveAccessToken = '';
+let driveTokenExpiresAt = 0;
+let driveTokenClient = null;
+let driveTokenClientFor = '';
+let driveSyncTimer = null;
+let driveSyncInFlight = false;
+let driveSyncQueuedAgain = false;
+let driveStatusOverride = '';
+
+function saveDriveSyncState() {
+  storageSet(DRIVE_SYNC_KEY, JSON.stringify(driveSyncState));
+}
+function fmtSyncTime(ts) {
+  if (!ts) return '';
+  try { return new Date(ts).toLocaleString('en-IN'); } catch (e) { return ''; }
+}
+function renderDriveSync() {
+  const status = $('driveSyncStatus');
+  if (!status) return;
+  const connected = !!driveSyncState.connected;
+  $('driveConnectBtn').classList.toggle('hidden', connected);
+  $('driveSyncNowBtn').classList.toggle('hidden', !connected);
+  $('driveDisconnectBtn').classList.toggle('hidden', !connected);
+  if (document.activeElement !== $('driveClientId')) {
+    $('driveClientId').value = driveSyncState.clientId || '';
+  }
+  if (driveStatusOverride) { status.textContent = driveStatusOverride; return; }
+  if (!connected) {
+    status.textContent = driveSyncState.clientId
+      ? 'Not connected. Tap Connect Google Drive and choose your Google account.'
+      : 'Not connected. Setup needed first: add the Google Client ID in Advanced setup below.';
+    return;
+  }
+  if (driveSyncInFlight) { status.textContent = 'Syncing to your Google Drive…'; return; }
+  if (driveSyncState.pendingSync) {
+    status.textContent = 'Connected. Sync pending — will retry automatically when internet / sign-in is available.' +
+      (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : '');
+    return;
+  }
+  status.textContent = 'Connected ✅ Auto sync is ON.' +
+    (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : ' First sync will happen now.');
+}
+function setDriveStatus(text) { driveStatusOverride = text || ''; renderDriveSync(); }
+
+function loadGisScript() {
+  return new Promise((resolve, reject) => {
+    if (window.google && google.accounts && google.accounts.oauth2) { resolve(); return; }
+    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    const script = existing || document.createElement('script');
+    const timer = setTimeout(() => reject(new Error('gis_timeout')), 15000);
+    script.addEventListener('load', () => { clearTimeout(timer); resolve(); });
+    script.addEventListener('error', () => { clearTimeout(timer); reject(new Error('gis_load_failed')); });
+    if (!existing) {
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      document.head.appendChild(script);
+    }
+  });
+}
+
+function requestDriveToken(interactive) {
+  return loadGisScript().then(() => new Promise((resolve, reject) => {
+    if (!window.google || !google.accounts || !google.accounts.oauth2) {
+      reject(new Error('gis_unavailable')); return;
+    }
+    if (!driveTokenClient || driveTokenClientFor !== driveSyncState.clientId) {
+      driveTokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: driveSyncState.clientId,
+        scope: DRIVE_SCOPE,
+        callback: () => {},
+        error_callback: () => {}
+      });
+      driveTokenClientFor = driveSyncState.clientId;
+    }
+    driveTokenClient.callback = (resp) => {
+      if (resp && resp.access_token) {
+        driveAccessToken = resp.access_token;
+        driveTokenExpiresAt = Date.now() + ((Number(resp.expires_in) || 3600) - 60) * 1000;
+        resolve(driveAccessToken);
+      } else {
+        reject(new Error((resp && resp.error) || 'token_failed'));
+      }
+    };
+    driveTokenClient.error_callback = (err) => {
+      reject(new Error((err && (err.type || err.message)) || 'token_error'));
+    };
+    driveTokenClient.requestAccessToken({ prompt: interactive ? '' : 'none' });
+  }));
+}
+
+async function ensureDriveToken(interactive) {
+  if (driveAccessToken && Date.now() < driveTokenExpiresAt) return driveAccessToken;
+  driveAccessToken = '';
+  return requestDriveToken(interactive);
+}
+
+async function driveFetch(url, options) {
+  const token = await ensureDriveToken(false);
+  const opts = Object.assign({}, options || {});
+  opts.headers = Object.assign({}, opts.headers || {}, { Authorization: 'Bearer ' + token });
+  const resp = await fetch(url, opts);
+  if (resp.status === 401) { driveAccessToken = ''; driveTokenExpiresAt = 0; }
+  return resp;
+}
+
+async function findDriveSyncFile() {
+  const q = encodeURIComponent("name='" + DRIVE_SYNC_FILENAME + "' and trashed=false");
+  const resp = await driveFetch(
+    'https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name,modifiedTime)&spaces=drive',
+    { method: 'GET' }
+  );
+  if (!resp.ok) throw new Error('drive_list_' + resp.status);
+  const data = await resp.json();
+  return (data.files && data.files[0] && data.files[0].id) || '';
+}
+
+async function uploadDriveSyncCsv(csv) {
+  let fileId = driveSyncState.fileId || '';
+  if (!fileId) fileId = await findDriveSyncFile();
+  if (fileId) {
+    const resp = await driveFetch(
+      'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(fileId) + '?uploadType=media',
+      { method: 'PATCH', headers: { 'Content-Type': 'text/csv; charset=utf-8' }, body: csv }
+    );
+    if (resp.ok) { driveSyncState.fileId = fileId; return fileId; }
+    if (resp.status !== 404) throw new Error('drive_update_' + resp.status);
+    driveSyncState.fileId = ''; // file was deleted in Drive — recreate below
+  }
+  const boundary = 'evcharginglog' + Date.now();
+  const body =
+    '--' + boundary + '\r\n' +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify({ name: DRIVE_SYNC_FILENAME, mimeType: 'text/csv' }) + '\r\n' +
+    '--' + boundary + '\r\n' +
+    'Content-Type: text/csv; charset=UTF-8\r\n\r\n' +
+    csv + '\r\n' +
+    '--' + boundary + '--';
+  const resp = await driveFetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
+    { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body: body }
+  );
+  if (!resp.ok) throw new Error('drive_create_' + resp.status);
+  const data = await resp.json();
+  driveSyncState.fileId = data.id || '';
+  return driveSyncState.fileId;
+}
+
+async function runDriveAutoSync() {
+  if (!driveSyncState.connected || !driveSyncState.clientId) return;
+  if (driveSyncInFlight) { driveSyncQueuedAgain = true; return; }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    driveSyncState.pendingSync = true; saveDriveSyncState(); renderDriveSync(); return;
+  }
+  driveSyncInFlight = true;
+  driveStatusOverride = '';
+  renderDriveSync();
+  try {
+    await uploadDriveSyncCsv(buildSessionsCsv(sessions));
+    driveSyncState.pendingSync = false;
+    driveSyncState.lastSyncedAt = Date.now();
+    saveDriveSyncState();
+  } catch (err) {
+    driveSyncState.pendingSync = true;
+    saveDriveSyncState();
+    const msg = String((err && err.message) || err || '');
+    if (/popup|useragent|disallowed|gis_|token|interaction|access_denied/i.test(msg)) {
+      driveStatusOverride = 'Connected, but Google sign-in needs attention. Tap Sync now to reconnect' +
+        (window.AndroidExport ? ' — in this Android test app Google sign-in may be blocked; it will work in the published app. Manual Export still works.' : '.');
+    }
+  } finally {
+    driveSyncInFlight = false;
+    renderDriveSync();
+    if (driveSyncQueuedAgain) {
+      driveSyncQueuedAgain = false;
+      scheduleDriveAutoSync();
+    }
+  }
+}
+
+function scheduleDriveAutoSync() {
+  if (!driveSyncState.connected || !driveSyncState.clientId) return;
+  driveSyncState.pendingSync = true;
+  saveDriveSyncState();
+  renderDriveSync();
+  if (driveSyncTimer) clearTimeout(driveSyncTimer);
+  driveSyncTimer = setTimeout(() => { driveSyncTimer = null; runDriveAutoSync(); }, 2000);
+}
+
+async function connectDriveSync() {
+  if (!driveSyncState.clientId) {
+    $('driveSetupDetails').open = true;
+    setDriveStatus('Setup needed first: the developer must add a Google Client ID in Advanced setup below. Then tap Connect. Manual Export below works without any setup.');
+    return;
+  }
+  setDriveStatus('Opening Google sign-in… choose your Google account and allow Drive access.');
+  try {
+    await requestDriveToken(true);
+    driveSyncState.connected = true;
+    driveSyncState.pendingSync = true;
+    driveStatusOverride = '';
+    saveDriveSyncState();
+    renderDriveSync();
+    runDriveAutoSync();
+  } catch (err) {
+    const msg = String((err && err.message) || err || '');
+    setDriveStatus(window.AndroidExport || /useragent|disallowed/i.test(msg)
+      ? 'Google sign-in could not open in this Android test app (Google blocks sign-in inside test WebViews). Auto sync will work in the published app / web version. Manual Export below still works.'
+      : 'Google sign-in did not complete (' + msg + '). Check internet and the Client ID setup, then try Connect again. Manual Export below still works.');
+  }
+}
+
+function disconnectDriveSync() {
+  const token = driveAccessToken;
+  driveAccessToken = '';
+  driveTokenExpiresAt = 0;
+  driveSyncState.connected = false;
+  driveSyncState.fileId = '';
+  driveSyncState.pendingSync = false;
+  driveSyncState.lastSyncedAt = 0;
+  driveStatusOverride = '';
+  saveDriveSyncState();
+  renderDriveSync();
+  try {
+    if (token && window.google && google.accounts && google.accounts.oauth2 && google.accounts.oauth2.revoke) {
+      google.accounts.oauth2.revoke(token, () => {});
+    }
+  } catch (e) { /* already disconnected locally */ }
+}
+
+$('driveConnectBtn').addEventListener('click', connectDriveSync);
+$('driveSyncNowBtn').addEventListener('click', () => {
+  driveStatusOverride = '';
+  driveSyncState.pendingSync = true;
+  saveDriveSyncState();
+  // Sync now is a user tap: allow interactive sign-in if silent fails.
+  ensureDriveToken(false).catch(() => requestDriveToken(true))
+    .then(() => runDriveAutoSync())
+    .catch(() => setDriveStatus('Reconnect needed: Google sign-in did not complete. Tap Sync now again, or Disconnect and Connect.'));
+});
+$('driveDisconnectBtn').addEventListener('click', disconnectDriveSync);
+$('driveClientIdSaveBtn').addEventListener('click', () => {
+  const value = $('driveClientId').value.trim();
+  driveSyncState.clientId = value;
+  driveTokenClient = null;
+  driveTokenClientFor = '';
+  driveStatusOverride = '';
+  saveDriveSyncState();
+  $('driveSetupMessage').textContent = !value
+    ? 'Client ID cleared.'
+    : (value.indexOf('.apps.googleusercontent.com') === -1
+        ? 'Saved, but this does not look like a Google Client ID (it usually ends with .apps.googleusercontent.com). Please check it.'
+        : 'Client ID saved ✅ Now tap Connect Google Drive above.');
+  renderDriveSync();
+});
+window.addEventListener('online', () => {
+  if (driveSyncState.connected && driveSyncState.pendingSync) runDriveAutoSync();
+});
+renderDriveSync();
+if (driveSyncState.connected && driveSyncState.pendingSync && driveSyncState.clientId) {
+  setTimeout(runDriveAutoSync, 1500);
 }

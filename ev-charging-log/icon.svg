@@ -1,4 +1,80 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0b7a55"/>
-  <path d="M286 44 L128 292 h104 L206 468 L388 206 H276 Z" fill="#ffffff"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0bb07f"/>
+      <stop offset="0.55" stop-color="#07805c"/>
+      <stop offset="1" stop-color="#043f2e"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd94d"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="car" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9efe6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="182" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <ellipse cx="150" cy="92" rx="190" ry="80" fill="#ffffff" opacity="0.10" transform="rotate(-18 150 92)"/>
+
+  <g transform="translate(-21 -10) scale(1.08)">
+  <!-- charging cable -->
+  <path d="M366 158 C 398 205, 402 244, 394 290" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round" opacity="0.95"/>
+
+  <!-- plug -->
+  <g transform="translate(362 116) rotate(38)">
+    <rect x="-19" y="-46" width="12" height="30" rx="5" fill="url(#bolt)"/>
+    <rect x="7" y="-46" width="12" height="30" rx="5" fill="url(#bolt)"/>
+    <rect x="-30" y="-20" width="60" height="52" rx="15" fill="#ffffff"/>
+    <rect x="-11" y="30" width="22" height="20" rx="7" fill="#ffffff"/>
+    <circle cx="0" cy="6" r="9" fill="#07805c"/>
+  </g>
+
+  <!-- spark dots -->
+  <circle cx="118" cy="128" r="9" fill="url(#bolt)"/>
+  <circle cx="158" cy="96" r="6" fill="#ffffff" opacity="0.85"/>
+  <circle cx="96" cy="176" r="6" fill="#ffffff" opacity="0.7"/>
+
+  <!-- ground shadow -->
+  <ellipse cx="262" cy="398" rx="168" ry="20" fill="#022c20" opacity="0.35"/>
+
+  <!-- car body -->
+  <path d="M112 348
+           L108 316 C108 296 120 284 142 280
+           L172 274
+           C190 238 218 216 254 214
+           L292 214
+           C324 216 348 240 366 270
+           L396 278 C414 284 422 300 418 324 L414 348
+           L390 348 A42 42 0 0 0 306 348
+           L206 348 A42 42 0 0 0 122 348
+           Z" fill="url(#car)"/>
+
+  <!-- windows -->
+  <path d="M190 268 C203 243 222 229 246 227 L252 227 L252 268 Z" fill="#065f46"/>
+  <path d="M264 227 L290 227 C313 229 332 245 346 268 L264 268 Z" fill="#065f46"/>
+
+  <!-- lights -->
+  <path d="M398 296 L416 302 C417 310 415 317 410 320 L396 314 Z" fill="url(#bolt)"/>
+  <path d="M112 298 L126 294 L126 312 L112 314 Z" fill="#f87171"/>
+
+  <!-- lightning bolt on door -->
+  <path d="M270 278 L236 320 h21 L246 346 L284 298 h-23 L274 278 Z"
+        fill="url(#bolt)" stroke="#065f46" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- wheels -->
+  <circle cx="164" cy="352" r="36" fill="#0f2e25"/>
+  <circle cx="348" cy="352" r="36" fill="#0f2e25"/>
+  <circle cx="164" cy="352" r="16" fill="#ffffff"/>
+  <circle cx="348" cy="352" r="16" fill="#ffffff"/>
+  <circle cx="164" cy="352" r="6" fill="#07805c"/>
+  <circle cx="348" cy="352" r="6" fill="#07805c"/>
+  </g>
 </svg>
