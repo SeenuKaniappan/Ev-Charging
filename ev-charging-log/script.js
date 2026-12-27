@@ -1344,6 +1344,55 @@ function parseStation(el, center) {
     cls: stationClass(tags, connectors)
   };
 }
+
+// Curated listed stations near Kanchipuram (OSM data is sparse there).
+// Sources checked 2026-12-27: ecogears.in/ev-charging-station/kanchipuram,
+// zeoncharging.com, tatapower.com, atherenergy.com, evbazaar.com, evtron.in,
+// hindustanpetroleum.com, wattsupcharge.com (search listings with exact coordinates).
+const CURATED_STATIONS = [
+  { name: 'Zeon Charging Station - Regency Kanchipuram by GRT Hotels', operator: 'Zeon', address: '487, Gandhi Rd, Ennaikaran, Kanchipuram 631501', lat: 12.828483, lng: 79.706708, connectors: ['Type 2'] },
+  { name: 'EV Bazaar Charging Station', operator: 'EV Bazaar', address: '48A, Sheikpet North St, Kanchipuram', lat: 12.833608, lng: 79.706874, connectors: [] },
+  { name: 'EV Scooter Charging Point', operator: '', address: '14/29, Kottai Kollai Subbarayar Street, Kanchipuram', lat: 12.829890, lng: 79.709769, connectors: ['Socket (15A)'] },
+  { name: 'Electric Vehicle Charging Station - Sripal Charger', operator: 'Sripal Charger', address: 'MDR666, Gem, Kanchipuram', lat: 12.823263, lng: 79.692992, connectors: [] },
+  { name: 'Ather Grid Charging Station', operator: 'Ather Grid', address: 'No 62, Kanchipuram Railway Station Rd, Kanchipuram', lat: 12.847741, lng: 79.705293, connectors: ['Socket (15A)'] },
+  { name: 'HP e-Charge Charging Station', operator: 'HPCL', address: 'Vandavasi Rd, Kanchipuram', lat: 12.807608, lng: 79.683322, connectors: [] },
+  { name: 'Tata Power Charging Station - Enathur', operator: 'Tata Power', address: 'No. 2, RB Grand Residency, Bengaluru-Chennai Hwy, next to Saravana Bhavan, Enathur 631561', lat: 12.872522, lng: 79.735625, connectors: ['CCS'] },
+  { name: 'Zeon Charging Station - Hotel Saravana Bhavan, Karai', operator: 'Zeon', address: 'Hotel Saravana Bhavan, Karai, Kanchipuram 631561', lat: 12.873272, lng: 79.734539, connectors: [] },
+  { name: 'Wattsup Charge - Dindigul Thalappakatti, Meenakshi Nagar', operator: 'Wattsup Charge', address: 'Dindigul Thalappakatti Restaurant, Meenakshi Nagar, Kanchipuram 631552', lat: 12.872784, lng: 79.730192, connectors: [] },
+  { name: 'EVtron Charging Station - MM Legacy', operator: 'EVtron', address: 'MM Legacy, A Bergamont Hotel, Kanchipuram', lat: 12.870665, lng: 79.723524, connectors: [] }
+];
+function curatedNear(lat, lng, radiusKm) {
+  return CURATED_STATIONS.map((c) => Object.assign({}, c, {
+    id: 'listed/' + c.name, listed: true, capacity: '', fee: '', hours: '',
+    distanceKm: haversineKm(lat, lng, c.lat, c.lng),
+    cls: stationClass({}, c.connectors)
+  })).filter((c) => c.distanceKm <= radiusKm);
+}
+function mergeStations(osmStations, curated) {
+  const out = osmStations.slice();
+  curated.forEach((c) => {
+    const dup = out.some((s) =>
+      haversineKm(s.lat, s.lng, c.lat, c.lng) < 0.2 &&
+      (s.name.toLowerCase().includes((c.operator || 'x').toLowerCase().split(' ')[0]) ||
+       c.name.toLowerCase().includes(s.name.toLowerCase().split(' ')[0])));
+    if (!dup) out.push(c);
+  });
+  return out.sort((a, b) => a.distanceKm - b.distanceKm);
+}
+function googleMapsSearchUrl(center, queryText) {
+  const q = (queryText || '').trim();
+  if (q) return 'https://www.google.com/maps/search/' + encodeURIComponent('EV charging station near ' + q);
+  if (center) return 'https://www.google.com/maps/search/' + encodeURIComponent('EV charging station') +
+    '/@' + center.lat + ',' + center.lng + ',13z';
+  return 'https://www.google.com/maps/search/EV+charging+station+near+me';
+}
+function updateMapsButton() {
+  const btn = $('stationMapsBtn');
+  if (!btn) return;
+  const q = $('stationSearchInput') ? $('stationSearchInput').value.trim() : '';
+  btn.href = googleMapsSearchUrl(stationState.center, q);
+}
+
 function directionsUrl(s) {
   return 'https://www.google.com/maps/dir/?api=1&destination=' + s.lat + ',' + s.lng;
 }
@@ -1381,14 +1430,14 @@ async function searchStations(lat, lng, label) {
   status.textContent = 'Searching charging stations near ' + label + '…';
   try {
     let radiusKm = 10;
-    let data = await overpassFetch(lat, lng, radiusKm);
-    let stations = (data.elements || []).map((el) => parseStation(el, { lat, lng })).filter(Boolean);
-    if (stations.length < 3) {
-      radiusKm = 25;
-      data = await overpassFetch(lat, lng, radiusKm);
-      stations = (data.elements || []).map((el) => parseStation(el, { lat, lng })).filter(Boolean);
+    let stations = [];
+    for (const r of [10, 25, 50]) {
+      radiusKm = r;
+      const data = await overpassFetch(lat, lng, radiusKm);
+      const osm = (data.elements || []).map((el) => parseStation(el, { lat, lng })).filter(Boolean);
+      stations = mergeStations(osm, curatedNear(lat, lng, radiusKm));
+      if (stations.length >= 3) break;
     }
-    stations.sort((a, b) => a.distanceKm - b.distanceKm);
     stationState = { center: { lat, lng }, label, stations, radiusKm, at: Date.now(), filter: stationState.filter };
     storageSet(STATIONS_CACHE_KEY, JSON.stringify(stationState));
     renderStations();
@@ -1408,8 +1457,9 @@ function renderStations() {
   const shown = visibleStations();
   if (!stationState.center) { list.innerHTML = ''; return; }
   if (!all.length) {
-    status.textContent = 'No charging stations found within ' + stationState.radiusKm + ' km of ' + stationState.label +
-      '. Try searching another area or city.';
+    status.textContent = 'No stations in our list within ' + stationState.radiusKm + ' km of ' + stationState.label +
+      '. Tap below to see all stations in Google Maps.';
+    updateMapsButton();
     list.innerHTML = '';
     $('stationMap').classList.add('hidden');
     return;
@@ -1421,6 +1471,7 @@ function renderStations() {
       ? ' Connector info is missing for some stations — tap All to see every station.' : '');
   list.innerHTML = shown.map((s, i) => {
     const meta = [];
+    if (s.listed) meta.push('⭐ Listed station');
     if (s.operator && s.operator !== s.name) meta.push(esc(s.operator));
     if (s.address) meta.push(esc(s.address));
     if (s.connectors.length) meta.push('🔌 ' + esc(s.connectors.join(', ')));
@@ -1439,6 +1490,7 @@ function renderStations() {
   list.querySelectorAll('[data-use-station]').forEach((btn) => {
     btn.addEventListener('click', () => useStationLocation(shown[Number(btn.getAttribute('data-use-station'))]));
   });
+  updateMapsButton();
   renderStationMap(shown);
 }
 async function renderStationMap(shown) {
@@ -1541,6 +1593,8 @@ async function stationManualSearch() {
   }
 }
 $('stationSearchBtn').addEventListener('click', stationManualSearch);
+$('stationSearchInput').addEventListener('input', updateMapsButton);
+updateMapsButton();
 $('stationSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); stationManualSearch(); } });
 $('stationRefreshBtn').addEventListener('click', () => {
   if (stationState.center) searchStations(stationState.center.lat, stationState.center.lng, stationState.label);
@@ -1566,7 +1620,7 @@ document.querySelectorAll('[data-station-filter]').forEach((btn) => {
     }
   } catch (e) { /* ignore bad cache */ }
 })();
-window.EVStations = { haversineKm, parseStation, stationConnectors, directionsUrl, searchStations, guessProvider };
+window.EVStations = { haversineKm, parseStation, stationConnectors, directionsUrl, searchStations, guessProvider, CURATED_STATIONS, curatedNear, mergeStations, googleMapsSearchUrl };
 
 
 resetForm();
@@ -1595,7 +1649,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '2.9';
+const APP_VERSION = '3.0';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {

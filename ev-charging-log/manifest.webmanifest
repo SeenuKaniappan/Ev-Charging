@@ -13,7 +13,7 @@
   "name": "EV Charging Log",
   "orientation": "portrait",
   "scope": ".",
-  "short_name": "EV Charging",
+  "short_name": "EV Charging Log",
   "start_url": ".",
   "theme_color": "#07805c"
 }

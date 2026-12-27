@@ -197,3 +197,4 @@ textarea:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 4px rgba(
 .station-actions{display:flex;gap:10px;flex-wrap:wrap}
 .station-dir{display:inline-flex;align-items:center;text-decoration:none}
 .station-note{margin-top:12px}
+.station-maps-btn{flex:1 1 100%;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:#e9f1ec;color:var(--text);border-radius:14px;padding:14px 16px;font-weight:700;font-size:1rem}
