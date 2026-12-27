@@ -186,6 +186,9 @@ function sanitizeSessionRecord(raw) {
     chargedToFull: !!raw.chargedToFull,
     note: str(raw.note, 500),
     locationName: str(raw.locationName, 200),
+    vehicleId: (typeof raw.vehicleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.vehicleId))
+      ? raw.vehicleId
+      : (typeof raw.vehicleId === 'number' && isFinite(raw.vehicleId) ? String(raw.vehicleId) : null),
     batteryKwhSnapshot: num(raw.batteryKwhSnapshot) || null,
     vehicleNameSnapshot: str(raw.vehicleNameSnapshot, 120),
     vehicleTypeSnapshot: str(raw.vehicleTypeSnapshot, 20),
@@ -199,6 +202,34 @@ function sanitizeSessionRecord(raw) {
     longitude: latOk != null && lngOk != null ? lngOk : null,
     updatedAt: num(raw.updatedAt) || Date.now()
   };
+}
+function sanitizeVehicleRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const type = VEHICLE_MODELS[raw.type] ? raw.type
+    : (VEHICLE_MODELS[raw.vehicleType] ? raw.vehicleType : 'car');
+  const model = typeof raw.model === 'string' ? raw.model.slice(0, 120)
+    : (typeof raw.carModel === 'string' ? raw.carModel.slice(0, 120) : '');
+  const name = (typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim()
+    : (typeof raw.carName === 'string' && raw.carName.trim() ? raw.carName.trim()
+      : (model && model !== CUSTOM_MODEL ? model : 'My Vehicle'))).slice(0, 120);
+  const kwhRaw = raw.batteryKwh != null ? raw.batteryKwh : raw.batteryKwhSnapshot;
+  const batteryKwh = isFinite(Number(kwhRaw)) && Number(kwhRaw) > 0 ? Number(kwhRaw)
+    : (modelKwh(model) || DEFAULT_SETTINGS.batteryKwh);
+  const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id
+    : (typeof raw.id === 'number' && isFinite(raw.id) ? String(raw.id) : null);
+  return {
+    id: id,
+    name: name,
+    type: type,
+    brand: typeof raw.brand === 'string' ? raw.brand.slice(0, 80) : (brandOfModelSafe(model, type) || ''),
+    model: model || CUSTOM_MODEL,
+    batteryKwh: batteryKwh
+  };
+}
+function brandOfModelSafe(name, type) {
+  const lists = type && VEHICLE_MODELS[type] ? [VEHICLE_MODELS[type]] : Object.values(VEHICLE_MODELS);
+  for (const list of lists) for (const [brand, models] of list) if (models.some(([n]) => n === name)) return brand;
+  return null;
 }
 function sanitizeSettingsRecord(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -218,7 +249,75 @@ function sanitizeSettingsRecord(raw) {
   out.carModel = typeof src.carModel === 'string' ? src.carModel.slice(0, 120) : '';
   out.carName = typeof src.carName === 'string' ? src.carName.slice(0, 120) : '';
   out.customCarName = typeof src.customCarName === 'string' ? src.customCarName.slice(0, 120) : '';
+  // Multiple vehicles (v3.11). Legacy single-vehicle fields stay in sync
+  // with the selected vehicle for backward compatibility.
+  const seenVeh = new Set();
+  out.vehicles = (Array.isArray(src.vehicles) ? src.vehicles : [])
+    .map(sanitizeVehicleRecord).filter(Boolean)
+    .filter((v) => {
+      if (!v.id) v.id = 'vehicle-' + (seenVeh.size + 1);
+      if (seenVeh.has(v.id)) return false;
+      seenVeh.add(v.id); return true;
+    });
+  out.selectedVehicleId = typeof src.selectedVehicleId === 'string' &&
+    out.vehicles.some((v) => v.id === src.selectedVehicleId) ? src.selectedVehicleId : null;
   return out;
+}
+function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
+function vehicleFromLegacyFields(s) {
+  return sanitizeVehicleRecord({
+    id: 'vehicle-main',
+    name: s.carName || s.customCarName || s.carModel || 'My Vehicle',
+    type: s.vehicleType || typeOfModel(s.carModel) || 'car',
+    brand: brandOfModelSafe(s.carModel, s.vehicleType) || '',
+    model: s.carModel || CUSTOM_MODEL,
+    batteryKwh: s.batteryKwh
+  });
+}
+function ensureVehicles(s) {
+  if (!Array.isArray(s.vehicles) || !s.vehicles.length) {
+    s.vehicles = [vehicleFromLegacyFields(s)];
+  }
+  if (!s.selectedVehicleId || !s.vehicles.some((v) => v.id === s.selectedVehicleId)) {
+    s.selectedVehicleId = s.vehicles[0].id;
+  }
+  return s;
+}
+function getVehicle(id) {
+  ensureVehicles(settings);
+  return settings.vehicles.find((v) => v.id === id) || null;
+}
+function selectedVehicle() {
+  ensureVehicles(settings);
+  return getVehicle(settings.selectedVehicleId) || settings.vehicles[0];
+}
+function syncLegacyFromVehicle(v) {
+  if (!v) return;
+  settings.vehicleType = v.type;
+  settings.carModel = v.model;
+  settings.carName = v.name;
+  settings.customCarName = v.model === CUSTOM_MODEL ? v.name : (settings.customCarName || '');
+  settings.batteryKwh = v.batteryKwh;
+}
+function updateSelectedVehicleFromLegacy() {
+  const v = selectedVehicle();
+  if (!v) return;
+  v.type = settings.vehicleType || v.type;
+  v.model = settings.carModel || v.model;
+  v.name = settings.carName || v.name;
+  v.brand = brandOfModelSafe(v.model, v.type) || v.brand || '';
+  v.batteryKwh = Number(settings.batteryKwh) > 0 ? Number(settings.batteryKwh) : v.batteryKwh;
+}
+function sessionVehicle(s) {
+  return (s && s.vehicleId && getVehicle(s.vehicleId)) || null;
+}
+function sessionVehicleName(s) {
+  const v = sessionVehicle(s);
+  return (v && v.name) || s.vehicleNameSnapshot || settings.carName || 'Vehicle';
+}
+function sessionVehicleIcon(s) {
+  const v = sessionVehicle(s);
+  return vehicleIcon((v && v.type) || s.vehicleTypeSnapshot || settings.vehicleType);
 }
 
 const LOCATIONS_KEY = 'evChargingLog.locations.v1';
@@ -271,6 +370,18 @@ if (!savedSettings.carModel && !savedSettings.carName) {
 if (!settings.vehicleType || !VEHICLE_MODELS[settings.vehicleType]) {
   settings.vehicleType = typeOfModel(settings.carModel) || 'car';
 }
+// v3.11 migration: existing settings vehicle becomes vehicles[0]; existing
+// sessions (no vehicleId) are assigned to it. Ids/records preserved.
+let migratedVehicleData = false;
+if (!Array.isArray(settings.vehicles) || !settings.vehicles.length) migratedVehicleData = true;
+ensureVehicles(settings);
+syncLegacyFromVehicle(selectedVehicle());
+sessions.forEach((s) => {
+  if (!s.vehicleId) { s.vehicleId = settings.selectedVehicleId; migratedVehicleData = true; }
+});
+let vehicleFilter = 'all';
+let formVehicleId = settings.selectedVehicleId;
+let editingVehicleId = null;
 let editingId = null;
 const now = new Date();
 let viewYear = now.getFullYear();
@@ -420,15 +531,17 @@ function odometerStats() {
   const map = {};
   const chrono = sessions.slice().sort((a, b) =>
     ((a.date || '') + (a.startTime || '')).localeCompare((b.date || '') + (b.startTime || '')));
-  let prevOdo = null;
+  const prevByVehicle = {};
   chrono.forEach((s) => {
+    const key = s.vehicleId || s.vehicleNameSnapshot || 'vehicle-main';
+    const prevOdo = prevByVehicle[key] != null ? prevByVehicle[key] : null;
     const odo = s.odometerKm != null && s.odometerKm !== '' ? Number(s.odometerKm) : null;
     if (odo != null && odo > 0) {
       if (prevOdo != null && odo > prevOdo) {
         const km = odo - prevOdo;
         map[s.id] = { kmDriven: km, costPerKm: s.costInr != null && km > 0 ? round2(s.costInr / km) : null };
       }
-      if (prevOdo == null || odo > prevOdo) prevOdo = odo;
+      if (prevOdo == null || odo > prevOdo) prevByVehicle[key] = odo;
     }
   });
   return map;
@@ -475,7 +588,8 @@ function readForm() {
     unitsOverride: numOrNull('unitsOverride'),
     totalCostOverride: numOrNull('totalCostOverride'),
     latitude: pickedLat,
-    longitude: pickedLng
+    longitude: pickedLng,
+    vehicleId: formVehicleId || settings.selectedVehicleId
   };
 }
 function validate(v) {
@@ -488,7 +602,8 @@ function validate(v) {
   }
   if (v.endSoc != null && (!isFinite(v.endSoc) || v.endSoc < 0 || v.endSoc > 100)) return 'End battery % must be a number between 0 and 100.';
   if (v.endSoc != null && v.endSoc <= v.startSoc) return 'End battery % must be more than start battery %.';
-  if (!isFinite(Number(settings.batteryKwh)) || Number(settings.batteryKwh) <= 0) return 'Battery capacity in Settings must be more than 0 kWh.';
+  const formVehicle = getVehicle(v.vehicleId) || selectedVehicle();
+  if (!formVehicle || !isFinite(Number(formVehicle.batteryKwh)) || Number(formVehicle.batteryKwh) <= 0) return 'Battery capacity for the selected vehicle must be more than 0 kWh.';
   const tariff = tariffFor(v.location);
   if (!isFinite(tariff) || tariff < 0) return 'Tariff in Settings must be 0 or more.';
   if (v.odometerKm != null && (!isFinite(v.odometerKm) || v.odometerKm < 0)) return 'Odometer must be 0 or more.';
@@ -505,14 +620,16 @@ function buildSession(v, existing) {
   // recalculate this session. Legacy sessions (pre-v3.6, no snapshot)
   // keep their original numbers: capacity is derived from stored units
   // where possible and loss defaults to 0 for them on edit.
+  const vehicle = getVehicle(v.vehicleId) || selectedVehicle();
+  const vehicleChanged = !!(existing && existing.vehicleId && vehicle && existing.vehicleId !== vehicle.id);
   const legacy = !!(existing && existing.batteryKwhSnapshot == null && existing.costInr != null);
-  let capacity = existing && existing.batteryKwhSnapshot != null && Number(existing.batteryKwhSnapshot) > 0
+  let capacity = !vehicleChanged && existing && existing.batteryKwhSnapshot != null && Number(existing.batteryKwhSnapshot) > 0
     ? Number(existing.batteryKwhSnapshot) : null;
   if (capacity == null && legacy && existing.unitsOverride == null &&
       existing.endSoc > existing.startSoc && existing.unitsKwh > 0) {
     capacity = round2(existing.unitsKwh / ((existing.endSoc - existing.startSoc) / 100));
   }
-  if (capacity == null || !(capacity > 0)) capacity = Number(settings.batteryKwh);
+  if (capacity == null || !(capacity > 0)) capacity = vehicle ? Number(vehicle.batteryKwh) : Number(settings.batteryKwh);
   const lossPct = existing && existing.chargingLossPct != null && isFinite(Number(existing.chargingLossPct))
     ? Number(existing.chargingLossPct)
     : (legacy ? 0 : lossPctFor(v.location, v.chargeType, null));
@@ -528,11 +645,12 @@ function buildSession(v, existing) {
     endSoc: v.endSoc,
     location: v.location,
     tariffUsed: tariffUsed,
+    vehicleId: vehicle ? vehicle.id : settings.selectedVehicleId,
     batteryKwhSnapshot: capacity,
-    vehicleNameSnapshot: existing && existing.vehicleNameSnapshot
-      ? existing.vehicleNameSnapshot : (settings.carName || settings.carModel || ''),
-    vehicleTypeSnapshot: existing && existing.vehicleTypeSnapshot
-      ? existing.vehicleTypeSnapshot : (settings.vehicleType || 'car'),
+    vehicleNameSnapshot: !vehicleChanged && existing && existing.vehicleNameSnapshot
+      ? existing.vehicleNameSnapshot : (vehicle ? vehicle.name : (settings.carName || settings.carModel || '')),
+    vehicleTypeSnapshot: !vehicleChanged && existing && existing.vehicleTypeSnapshot
+      ? existing.vehicleTypeSnapshot : (vehicle ? vehicle.type : (settings.vehicleType || 'car')),
     chargingLossPct: lossPct,
     batteryAddedKwh: calc ? calc.batteryAddedKwh : null,
     consumedKwh: calc ? calc.consumedKwh : null,
@@ -566,10 +684,11 @@ function updatePreview() {
     box.textContent = 'End battery % must be more than start battery %.';
     return;
   }
+  const pv = getVehicle(v.vehicleId) || selectedVehicle();
   const c = calculate(v.startSoc, v.endSoc, v.location, null, v.unitsOverride, v.totalCostOverride,
-    { chargeType: v.chargeType });
+    { chargeType: v.chargeType, batteryKwh: pv ? pv.batteryKwh : settings.batteryKwh });
   const dur = durationMinutes(v.startTime, v.endTime);
-  box.textContent = '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
+  box.textContent = (pv ? vehicleIcon(pv.type) + ' ' + pv.name + ' · ' : '') + '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
     ' · Electricity ' + (c.consumedEstimated ? 'used (estimated) ' : 'used (actual) ') +
     fmtNum(c.consumedKwh) + ' kWh · ' + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
@@ -614,7 +733,8 @@ function renderFinish() {
           note: s.note || '', locationName: s.locationName || '',
           unitsOverride: s.unitsOverride != null ? s.unitsOverride : null,
           totalCostOverride: s.totalCostOverride != null ? s.totalCostOverride : null,
-          latitude: s.latitude != null ? s.latitude : null, longitude: s.longitude != null ? s.longitude : null },
+          latitude: s.latitude != null ? s.latitude : null, longitude: s.longitude != null ? s.longitude : null,
+          vehicleId: s.vehicleId || settings.selectedVehicleId },
         s
       );
       updated.id = s.id;
@@ -648,12 +768,19 @@ function periodTotals(rows) {
     costPerKm: km > 0 ? round2(costForKm / km) : null
   };
 }
-function monthTotals(year, month) {
-  const key = monthKey(year, month);
-  return periodTotals(sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null));
+function filteredByVehicle(rows, filter) {
+  const f = filter === undefined ? vehicleFilter : filter;
+  if (!f || f === 'all') return rows;
+  return rows.filter((s) => (s.vehicleId || settings.selectedVehicleId) === f);
 }
-function yearTotals(year) {
-  return periodTotals(sessions.filter((s) => s.date && s.date.startsWith(String(year) + '-') && s.costInr != null));
+function monthTotals(year, month, filter) {
+  const key = monthKey(year, month);
+  return periodTotals(filteredByVehicle(
+    sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null), filter));
+}
+function yearTotals(year, filter) {
+  return periodTotals(filteredByVehicle(
+    sessions.filter((s) => s.date && s.date.startsWith(String(year) + '-') && s.costInr != null), filter));
 }
 function petrolSavings(km, evCost) {
   const price = Number(settings.petrolPriceInr) > 0 ? Number(settings.petrolPriceInr) : 105;
@@ -666,7 +793,9 @@ function renderSummary() {
   const t = monthTotals(viewYear, viewMonth);
   $('statCost').textContent = fmtMoney(t.cost);
   $('heroCost').textContent = fmtMoney(t.cost);
-  $('heroMonth').textContent = monthName(viewYear, viewMonth).toUpperCase() + ' TOTAL COST';
+  const filterVehicle = vehicleFilter !== 'all' ? getVehicle(vehicleFilter) : null;
+  $('heroMonth').textContent = monthName(viewYear, viewMonth).toUpperCase() + ' TOTAL COST' +
+    (filterVehicle ? ' · ' + filterVehicle.name.toUpperCase() : (settings.vehicles.length > 1 ? ' · ALL VEHICLES' : ''));
   $('heroMeta').textContent = fmtNum(t.units) + ' kWh used' + (t.anyEstimated ? ' (estimated)' : '') + ' · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
     (t.km != null ? ' · ' + t.km.toLocaleString('en-IN') + ' km' : '');
   $('statUnits').textContent = fmtNum(t.units) + ' kWh';
@@ -694,7 +823,21 @@ function renderSummary() {
   const yt = yearTotals(viewYear);
   if ($('reportYearTotal')) $('reportYearTotal').textContent =
     fmtMoney(yt.cost) + ' · ' + fmtNum(yt.units) + ' kWh used · ' + yt.count + ' sessions (' + viewYear + ')';
-  const done = sessions.filter((x) => x.costInr != null && sessionEnergy(x).consumedKwh > 0);
+  const breakdown = $('vehicleBreakdown');
+  if (breakdown) {
+    if (vehicleFilter === 'all' && settings.vehicles.length > 1) {
+      breakdown.classList.remove('hidden');
+      breakdown.innerHTML = '<h3>This month by vehicle</h3>' + settings.vehicles.map((v) => {
+        const vt = monthTotals(viewYear, viewMonth, v.id);
+        const pct = t.cost > 0 ? Math.round((vt.cost / t.cost) * 100) : 0;
+        return '<div class="vehicle-break-row"><div class="rowline"><strong>' + vehicleIcon(v.type) + ' ' + esc(v.name) +
+          '</strong><strong>' + fmtMoney(vt.cost) + '</strong></div>' +
+          '<div class="vehicle-bar"><i style="width:' + pct + '%"></i></div>' +
+          '<small>' + fmtNum(vt.units) + ' kWh used · ' + vt.count + ' session' + (vt.count === 1 ? '' : 's') + '</small></div>';
+      }).join('');
+    } else { breakdown.classList.add('hidden'); breakdown.innerHTML = ''; }
+  }
+  const done = filteredByVehicle(sessions.filter((x) => x.costInr != null && sessionEnergy(x).consumedKwh > 0));
   if (done.length) {
     const byP = {};
     done.forEach((x) => {
@@ -729,8 +872,12 @@ function renderHistory() {
     box.innerHTML = '<p class="empty">No charging sessions yet. Add your first session above.</p>';
     return;
   }
-  const sorted = sessions.slice().sort((a, b) =>
+  const sorted = filteredByVehicle(sessions.slice()).sort((a, b) =>
     (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || '')));
+  if (!sorted.length) {
+    box.innerHTML = '<p class="empty">No charging sessions for this vehicle yet.</p>';
+    return;
+  }
   const odoMap = odometerStats();
   box.innerHTML = sorted.map((s) => {
     const finished = s.endSoc != null && s.endTime;
@@ -774,7 +921,9 @@ function renderHistory() {
       : 'Charging…';
     return '<div class="session">' +
       '<div class="session-top"><span class="session-title">' + fmtDate(s.date) + '</span>' +
-      '<span class="badge' + (finished ? '' : ' progress') + '">' + badge + '</span></div>' +
+      '<span class="session-badges">' +
+      (settings.vehicles.length > 1 ? '<span class="badge vehicle-badge">' + sessionVehicleIcon(s) + ' ' + esc(sessionVehicleName(s)) + '</span>' : '') +
+      '<span class="badge' + (finished ? '' : ' progress') + '">' + badge + '</span></span></div>' +
       '<div class="timeline">' +
         '<div class="tl-point"><strong>' + fmtTime(s.startTime) +
           (s.startSoc != null ? ' · ' + s.startSoc + '%' : '') + '</strong>' +
@@ -815,9 +964,31 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderVehicleFilters() {
+  ensureVehicles(settings);
+  if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
+  ['homeVehicleFilter', 'historyVehicleFilter', 'reportsVehicleFilter'].forEach((id) => {
+    const box = $(id);
+    if (!box) return;
+    if (settings.vehicles.length <= 1) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    box.classList.remove('hidden');
+    const chip = (value, label) => '<button type="button" class="chip' +
+      (vehicleFilter === value ? ' active' : '') + '" data-vehicle-filter="' + esc(value) + '">' + label + '</button>';
+    box.innerHTML = chip('all', 'All') + settings.vehicles.map((v) =>
+      chip(v.id, vehicleIcon(v.type) + ' ' + esc(v.name))).join('');
+    box.querySelectorAll('[data-vehicle-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        vehicleFilter = btn.getAttribute('data-vehicle-filter');
+        renderVehicleFilters(); renderSummary(); renderHistory();
+        try { renderPremiumReports(); } catch (e) {}
+      });
+    });
+  });
+}
 
 function resetForm() {
+  formVehicleId = settings.selectedVehicleId;
   const d = new Date();
   $('date').value = localDateStr(d);
   $('startTime').value = localTimeStr(d);
@@ -849,6 +1020,7 @@ function startEdit(id) {
   const s = sessions.find((x) => String(x.id) === String(id));
   if (!s) return;
   editingId = s.id;
+  formVehicleId = s.vehicleId || settings.selectedVehicleId;
   $('date').value = s.date;
   $('startTime').value = s.startTime || '';
   $('endTime').value = s.endTime || '';
@@ -876,6 +1048,7 @@ function startEdit(id) {
   $('saveBtn').textContent = 'Save Changes';
   $('cancelEditBtn').classList.remove('hidden');
   $('formMessage').textContent = '';
+  syncVehicleChips();
   updatePreview();
   showScreen('add');
 }
@@ -1134,8 +1307,13 @@ function setupCarPicker(ids, onSelect) {
   };
 }
 function renderCarLine() {
-  const name = settings.carName || 'Custom / Other';
-  $('carLine').textContent = name + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh';
+  ensureVehicles(settings);
+  const v = selectedVehicle();
+  const name = (v && v.name) || settings.carName || 'Custom / Other';
+  const kwh = v ? v.batteryKwh : settings.batteryKwh;
+  $('carLine').textContent = settings.vehicles.length > 1
+    ? settings.vehicles.length + ' vehicles · Selected: ' + name + ' · ' + fmtNum(Number(kwh)) + ' kWh'
+    : name + ' · ' + fmtNum(Number(kwh)) + ' kWh';
 }
 let settingsPicker = null;
 function syncCarFields() {
@@ -1162,9 +1340,10 @@ function fillSettings() {
           settings.batteryKwh = modelKwh(value);
           $('batteryKwh').value = settings.batteryKwh;
         }
+        updateSelectedVehicleFromLegacy();
         saveAll();
         syncCarFields();
-        updatePreview();
+        renderAll();
         $('settingsMessage').textContent = 'Vehicle saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
       });
   }
@@ -1183,8 +1362,10 @@ $('customCarName').addEventListener('input', () => {
   if (settings.carModel !== CUSTOM_MODEL) return;
   settings.customCarName = $('customCarName').value.trim();
   settings.carName = settings.customCarName || 'Custom / Other';
+  updateSelectedVehicleFromLegacy();
   saveAll();
   renderCarLine();
+  try { renderVehicleList(); syncVehicleChips(); } catch (e) {}
 });
 $('batteryKwh').addEventListener('change', () => {
   // Manually changing battery size away from the selected model makes it a custom car,
@@ -1194,8 +1375,10 @@ $('batteryKwh').addEventListener('change', () => {
     settings.customCarName = settings.carName;
     settings.carModel = CUSTOM_MODEL;
     settings.batteryKwh = typed;
+    updateSelectedVehicleFromLegacy();
     saveAll();
     syncCarFields();
+    try { renderVehicleList(); syncVehicleChips(); updatePreview(); } catch (e) {}
     $('settingsMessage').textContent = 'Battery size changed, so this is now a Custom vehicle. You can edit the vehicle name above.';
   }
 });
@@ -1233,12 +1416,13 @@ $('settingsForm').addEventListener('submit', (e) => {
     customCarName: selectedModel === CUSTOM_MODEL ? customName : (settings.customCarName || ''),
     carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel
   });
+  updateSelectedVehicleFromLegacy();
   syncCarFields();
   saveAll();
   scheduleDriveAutoSync();
   $('settingsMessage').textContent = 'Settings saved. Already-saved sessions keep their original cost.';
   updatePreview();
-  renderSummary();
+  renderAll();
 });
 
 function setupFirstRun() {
@@ -1275,6 +1459,13 @@ function setupFirstRun() {
     }
     settings.vehicleType = $('firstVehicleType').value || 'car';
     settings.batteryKwh = kwh;
+    settings.vehicles = [sanitizeVehicleRecord({
+      id: 'vehicle-main', name: settings.carName, type: settings.vehicleType,
+      brand: brandOfModelSafe(settings.carModel, settings.vehicleType) || '',
+      model: settings.carModel, batteryKwh: kwh
+    })];
+    settings.selectedVehicleId = 'vehicle-main';
+    formVehicleId = 'vehicle-main';
     const saved = saveAll();
     // Always enter the app, even if saving or a render step fails.
     document.body.classList.remove('first-run-active');
@@ -2087,6 +2278,7 @@ resetForm();
 // Settings + Support live on the Settings screen.
 $('settingsBtn').addEventListener('click', () => { fillSettings(); showScreen('settings'); });
 
+if (migratedVehicleData && !isFirstRun) { try { saveAll(); } catch (e) {} }
 fillSettings();
 renderAll();
 if (isFirstRun) setupFirstRun();
@@ -2098,7 +2290,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.10';
+const APP_VERSION = '3.11';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
@@ -2256,7 +2448,7 @@ function togglePanel(btn, panel, onOpen) {
 
 function renderPremiumReports() {
   const box = $('premiumReports');
-  const done = sessions.filter((s) => s.costInr != null && sessionEnergy(s).consumedKwh > 0);
+  const done = filteredByVehicle(sessions.filter((s) => s.costInr != null && sessionEnergy(s).consumedKwh > 0));
   if (!done.length) {
     box.innerHTML = 'Add charging sessions and your <strong>provider-wise report</strong> and ' +
       '<strong>Home vs Outside comparison</strong> will appear here from your own data.';
@@ -2392,7 +2584,7 @@ function csvCell(value) {
 
 function buildSessionsCsv(rows) {
   const header = [
-    'Date', 'Start Time', 'End Time', 'Location', 'Provider', 'Charging Type',
+    'Date', 'Vehicle', 'Start Time', 'End Time', 'Location', 'Provider', 'Charging Type',
     'Start Battery %', 'End Battery %', 'Battery Increase %', 'Units (kWh)',
     'Cost (INR)', 'Price per kWh (INR)', 'Cost per % (INR)', 'Tariff (INR/unit)',
     'Duration (min)', 'Odometer (km)', 'Km Since Last Charge', 'Cost per Km (INR)',
@@ -2413,6 +2605,7 @@ function buildSessionsCsv(rows) {
     const os = odoMap[s.id] || {};
     lines.push([
       s.date || '',
+      sessionVehicleName(s),
       s.startTime || '',
       s.endTime || '',
       s.location === 'home' ? 'Home' : (s.location === 'outside' ? 'Outside' : (s.location || '')),
@@ -2443,7 +2636,7 @@ function buildSessionsCsv(rows) {
       sessionEnergy(s).consumedKwh,
       finished ? (sessionEnergy(s).consumedEstimated ? 'Yes' : 'No') : '',
       s.batteryKwhSnapshot != null ? s.batteryKwhSnapshot : '',
-      s.vehicleNameSnapshot || '',
+      s.vehicleNameSnapshot || sessionVehicleName(s),
       s.chargingLossPct != null ? s.chargingLossPct : ''
     ].map(csvCell).join(','));
   });
@@ -2541,6 +2734,8 @@ function buildBackupObject() {
     exportedAt: new Date().toISOString(),
     recordCount: sessions.length,
     settings: Object.assign({}, settings),
+    vehicles: settings.vehicles.map((v) => Object.assign({}, v)),
+    selectedVehicleId: settings.selectedVehicleId,
     sessions: sessions.map((s) => Object.assign({}, s)),
     savedLocations: savedLocations.slice()
   };
@@ -2604,12 +2799,24 @@ function sanitizeBackupSettings(raw) {
   if (!out.carModel) out.carModel = DEFAULT_SETTINGS.carModel;
   if (!out.carName) out.carName = out.carModel;
   if (!out.vehicleType) out.vehicleType = typeOfModel(out.carModel) || 'car';
+  ensureVehicles(out);
   return out;
+}
+function sanitizeBackupVehicles(data) {
+  const rawList = Array.isArray(data.vehicles) ? data.vehicles
+    : (data.settings && Array.isArray(data.settings.vehicles) ? data.settings.vehicles : null);
+  if (!rawList) return null; // old backup without vehicles
+  const seen = new Set();
+  return rawList.map(sanitizeVehicleRecord).filter(Boolean).filter((v) => {
+    if (!v.id) v.id = 'vehicle-' + (seen.size + 1);
+    if (seen.has(v.id)) return false;
+    seen.add(v.id); return true;
+  });
 }
 function sessionExactKey(s) {
   return [s.date, s.startTime, s.endTime || '', s.startSoc,
     s.endSoc == null ? '' : s.endSoc, s.location,
-    s.costInr == null ? '' : s.costInr].join('|');
+    s.costInr == null ? '' : s.costInr, s.vehicleId || ''].join('|');
 }
 // Parse + validate a backup file. Throws Error with a user-readable message.
 // Never touches existing data.
@@ -2635,6 +2842,9 @@ function parseBackupText(text) {
     exportedAt: data.exportedAt || null,
     appVersion: data.appVersion || '',
     settings: sanitizeBackupSettings(data.settings),
+    vehicles: sanitizeBackupVehicles(data),
+    selectedVehicleId: typeof data.selectedVehicleId === 'string' ? data.selectedVehicleId
+      : (data.settings && typeof data.settings.selectedVehicleId === 'string' ? data.settings.selectedVehicleId : null),
     sessions: clean,
     totalInFile: data.sessions.length,
     invalidCount: invalid,
@@ -2645,6 +2855,37 @@ function parseBackupText(text) {
 }
 // Work out what a restore would do, without changing anything.
 function planRestore(backup) {
+  ensureVehicles(settings);
+  // Map backup vehicles to existing vehicles (by id, else name+model+type);
+  // unmatched backup vehicles will be added. Old backups without a
+  // vehicles list map everything to the backup settings vehicle / current.
+  const vehicleIdMap = {};
+  const vehiclesToAdd = [];
+  const backupVehicles = backup.vehicles && backup.vehicles.length ? backup.vehicles
+    : (backup.settings ? backup.settings.vehicles : null);
+  if (backupVehicles && backupVehicles.length) {
+    backupVehicles.forEach((bv) => {
+      let match = settings.vehicles.find((v) => v.id === bv.id) ||
+        settings.vehicles.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
+          v.model === bv.model && v.type === bv.type) ||
+        vehiclesToAdd.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
+          v.model === bv.model && v.type === bv.type);
+      if (!match) {
+        match = Object.assign({}, bv);
+        if (settings.vehicles.some((v) => v.id === match.id) ||
+            vehiclesToAdd.some((v) => v.id === match.id)) {
+          match.id = 'vehicle-restored-' + Date.now() + '-' + vehiclesToAdd.length;
+        }
+        vehiclesToAdd.push(match);
+      }
+      vehicleIdMap[bv.id] = match.id;
+    });
+  }
+  const fallbackVehicleId = (backup.selectedVehicleId && vehicleIdMap[backup.selectedVehicleId]) ||
+    settings.selectedVehicleId;
+  backup.sessions.forEach((s) => {
+    s.vehicleId = (s.vehicleId && vehicleIdMap[s.vehicleId]) || fallbackVehicleId;
+  });
   const existingIds = new Set(sessions.map((s) => String(s.id)));
   const existingKeys = new Set(sessions.map(sessionExactKey));
   const seenIds = new Set();
@@ -2662,7 +2903,9 @@ function planRestore(backup) {
     seenIds.add(id);
     seenKeys.add(key);
   });
-  return { toAdd: toAdd, duplicateCount: duplicates };
+  return { toAdd: toAdd, duplicateCount: duplicates,
+    vehiclesToAdd: vehiclesToAdd, vehicleIdMap: vehicleIdMap,
+    selectedVehicleId: fallbackVehicleId };
 }
 function clearRestorePreview() {
   pendingRestore = null;
@@ -2690,7 +2933,9 @@ async function onRestoreFileChosen() {
       ? new Date(backup.exportedAt).toLocaleString('en-IN',
           { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
       : 'date not in file';
-    const vehicle = backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file';
+    const vehicle = backup.vehicles && backup.vehicles.length
+      ? backup.vehicles.map((v) => v.name).join(', ')
+      : (backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file');
     $('restorePreviewText').textContent =
       'Backup from ' + when + ' · Vehicle: ' + vehicle + ' · ' +
       backup.totalInFile + ' records in file · ' + plan.toAdd.length + ' new · ' +
@@ -2713,6 +2958,20 @@ function confirmRestore() {
   const plan = pendingRestore.plan;
   const restoreSettings = $('restoreSettingsCheck').checked && !!backup.settings;
   // Merge only: append new records, union saved locations, never delete.
+  ensureVehicles(settings);
+  const addedVehicles = plan.vehiclesToAdd || [];
+  if (restoreSettings) {
+    const keptVehicles = settings.vehicles.concat(addedVehicles);
+    settings = backup.settings;
+    settings.vehicles = keptVehicles;
+    settings.selectedVehicleId = plan.selectedVehicleId &&
+      keptVehicles.some((v) => v.id === plan.selectedVehicleId)
+      ? plan.selectedVehicleId : keptVehicles[0].id;
+    syncLegacyFromVehicle(selectedVehicle());
+  } else {
+    settings.vehicles = settings.vehicles.concat(addedVehicles);
+  }
+  formVehicleId = settings.selectedVehicleId;
   sessions = sessions.concat(plan.toAdd);
   backup.savedLocations.forEach((name) => {
     if (!savedLocations.some((x) => x.toLowerCase() === name.toLowerCase())) {
@@ -2720,7 +2979,6 @@ function confirmRestore() {
     }
   });
   storageSet(LOCATIONS_KEY, JSON.stringify(savedLocations));
-  if (restoreSettings) settings = backup.settings;
   const saved = saveAll();
   clearRestorePreview();
   try { fillSettings(); } catch (e) {}
@@ -3047,21 +3305,199 @@ $('bellBtn').addEventListener('click', () => {
   if (panel.classList.contains('hidden')) togglePanel($('premiumBanner'), panel, renderPremiumReports);
 });
 function syncVehicleChips() {
-  document.querySelectorAll('[data-vehicle-chip]').forEach((btn) =>
-    btn.classList.toggle('active', btn.getAttribute('data-vehicle-chip') === settings.vehicleType));
+  ensureVehicles(settings);
+  if (!formVehicleId || !getVehicle(formVehicleId)) formVehicleId = settings.selectedVehicleId;
+  const box = $('addVehicleChips');
+  if (box) {
+    box.innerHTML = settings.vehicles.map((v) =>
+      '<button type="button" class="chip' + (v.id === formVehicleId ? ' active' : '') +
+      '" data-form-vehicle="' + esc(v.id) + '">' + vehicleIcon(v.type) + ' ' + esc(v.name) + '</button>').join('');
+    box.querySelectorAll('[data-form-vehicle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        formVehicleId = btn.getAttribute('data-form-vehicle');
+        syncVehicleChips();
+        updatePreview();
+      });
+    });
+  }
+  const v = getVehicle(formVehicleId) || selectedVehicle();
   const hint = $('vehicleChipHint');
-  if (hint) hint.textContent = (settings.carName || 'Your vehicle') + ' · ' +
-    fmtNum(Number(settings.batteryKwh)) + ' kWh. Change model in Settings.';
+  if (hint && v) {
+    const editing = editingId != null ? sessions.find((x) => String(x.id) === String(editingId)) : null;
+    hint.textContent = v.name + ' · ' + fmtNum(Number(v.batteryKwh)) + ' kWh battery.' +
+      (editing && editing.vehicleId && editing.vehicleId !== v.id
+        ? ' Vehicle changed — saving will recalculate with this vehicle battery size.'
+        : ' Add more vehicles in Settings > My Vehicles.');
+  }
 }
-document.querySelectorAll('[data-vehicle-chip]').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    settings.vehicleType = btn.getAttribute('data-vehicle-chip');
-    saveAll();
-    syncVehicleChips();
-    try { fillSettings(); } catch (e) {}
-    $('vehicleChipHint').textContent = VEHICLE_LABELS[settings.vehicleType] +
-      ' selected. Select your exact model in Settings for correct battery size.';
-  }));
+// ---- My Vehicles (v3.11, Premium; free to test in test build) ----
+let vehiclePicker = null;
+function renderVehicleList() {
+  const box = $('vehicleList');
+  if (!box) return;
+  ensureVehicles(settings);
+  const gate = $('vehiclesGateNote');
+  if (gate) {
+    try { gate.textContent = premiumGateNote('multipleVehicles'); } catch (e) { gate.textContent = ''; }
+  }
+  box.innerHTML = settings.vehicles.map((v) => {
+    const count = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length;
+    const isSel = v.id === settings.selectedVehicleId;
+    return '<div class="vehicle-card">' +
+      '<span class="vehicle-icon" aria-hidden="true">' + vehicleIcon(v.type) + '</span>' +
+      '<div class="vehicle-info"><strong>' + esc(v.name) + '</strong>' +
+      '<small>' + fmtNum(Number(v.batteryKwh)) + ' kWh · ' + (VEHICLE_LABELS[v.type] || v.type) +
+      ' · ' + count + ' session' + (count === 1 ? '' : 's') + '</small></div>' +
+      (isSel ? '<span class="badge">Selected</span>' : '') +
+      '<div class="vehicle-actions">' +
+      (isSel ? '' : '<button type="button" class="secondary small" data-veh-select="' + esc(v.id) + '">Select</button>') +
+      '<button type="button" class="secondary small" data-veh-edit="' + esc(v.id) + '">Edit</button>' +
+      '<button type="button" class="danger small" data-veh-delete="' + esc(v.id) + '"' +
+      (settings.vehicles.length <= 1 ? ' disabled title="Cannot delete your only vehicle"' : '') + '>Delete</button>' +
+      '</div></div>';
+  }).join('');
+  box.querySelectorAll('[data-veh-select]').forEach((btn) =>
+    btn.addEventListener('click', () => selectVehicle(btn.getAttribute('data-veh-select'))));
+  box.querySelectorAll('[data-veh-edit]').forEach((btn) =>
+    btn.addEventListener('click', () => openVehicleForm(btn.getAttribute('data-veh-edit'))));
+  box.querySelectorAll('[data-veh-delete]').forEach((btn) =>
+    btn.addEventListener('click', () => deleteVehicle(btn.getAttribute('data-veh-delete'))));
+}
+function selectVehicle(id) {
+  const v = getVehicle(id);
+  if (!v) return;
+  settings.selectedVehicleId = v.id;
+  formVehicleId = v.id;
+  syncLegacyFromVehicle(v);
+  saveAll();
+  try { fillSettings(); } catch (e) {}
+  renderAll();
+  $('vehicleListMessage').textContent = 'Selected vehicle: ' + v.name + ' · ' + fmtNum(Number(v.batteryKwh)) + ' kWh.';
+}
+function setupVehiclePicker() {
+  if (vehiclePicker) return vehiclePicker;
+  vehiclePicker = setupCarPicker(
+    { search: 'vehSearch', brand: 'vehBrand', model: 'vehModel', suggestions: 'vehSuggestions', type: 'vehType',
+      onTypeChange: () => { $('vehBatteryKwh').value = ''; $('vehCustomWrap').classList.add('hidden'); $('vehMessage').textContent = ''; } },
+    (value) => {
+      $('vehCustomWrap').classList.toggle('hidden', value !== CUSTOM_MODEL);
+      if (value && value !== CUSTOM_MODEL) $('vehBatteryKwh').value = modelKwh(value);
+      $('vehMessage').textContent = '';
+    });
+  return vehiclePicker;
+}
+function openVehicleForm(editId) {
+  try {
+    if (!canUseFeature('multipleVehicles') && !editId) {
+      $('vehicleListMessage').textContent = premiumGateNote('multipleVehicles');
+      return;
+    }
+  } catch (e) {}
+  editingVehicleId = editId || null;
+  const picker = setupVehiclePicker();
+  $('vehicleForm').classList.remove('hidden');
+  $('vehMessage').textContent = '';
+  if (editId) {
+    const v = getVehicle(editId);
+    if (!v) return;
+    $('vehicleFormTitle').textContent = 'Edit Vehicle';
+    $('vehSaveBtn').textContent = 'Save Vehicle';
+    picker.setValue(v.model, v.type);
+    $('vehCustomWrap').classList.toggle('hidden', v.model !== CUSTOM_MODEL);
+    $('vehCustomName').value = v.model === CUSTOM_MODEL ? v.name : '';
+    $('vehSearch').value = v.model === CUSTOM_MODEL ? '' : v.model;
+    $('vehBatteryKwh').value = v.batteryKwh;
+  } else {
+    $('vehicleFormTitle').textContent = 'Add Vehicle';
+    $('vehSaveBtn').textContent = 'Add Vehicle';
+    picker.setValue('', 'car');
+    $('vehCustomWrap').classList.add('hidden');
+    $('vehCustomName').value = '';
+    $('vehSearch').value = '';
+    $('vehBatteryKwh').value = '';
+  }
+  try { $('vehicleForm').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+}
+function closeVehicleForm() {
+  editingVehicleId = null;
+  $('vehicleForm').classList.add('hidden');
+  $('vehMessage').textContent = '';
+}
+function deleteVehicle(id) {
+  ensureVehicles(settings);
+  const v = getVehicle(id);
+  const msg = $('vehicleListMessage');
+  if (!v) return;
+  if (settings.vehicles.length <= 1) {
+    msg.textContent = 'Cannot delete your only vehicle. Add another vehicle first.';
+    return;
+  }
+  const mine = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === id);
+  const target = settings.vehicles.find((x) => x.id !== id);
+  if (mine.length) {
+    if (!confirm('Delete ' + v.name + '? Its ' + mine.length + ' charging session' +
+        (mine.length === 1 ? '' : 's') + ' will move to ' + target.name + '. Sessions will not be deleted.')) {
+      msg.textContent = 'Delete cancelled. ' + v.name + ' and its sessions are unchanged.';
+      return;
+    }
+    sessions.forEach((s) => { if ((s.vehicleId || settings.selectedVehicleId) === id) s.vehicleId = target.id; });
+  } else if (!confirm('Delete vehicle ' + v.name + '?')) {
+    msg.textContent = 'Delete cancelled.';
+    return;
+  }
+  settings.vehicles = settings.vehicles.filter((x) => x.id !== id);
+  if (vehicleFilter === id) vehicleFilter = 'all';
+  if (settings.selectedVehicleId === id) {
+    settings.selectedVehicleId = target.id;
+    formVehicleId = target.id;
+    syncLegacyFromVehicle(target);
+  }
+  if (formVehicleId === id) formVehicleId = settings.selectedVehicleId;
+  saveAll();
+  scheduleDriveAutoSync();
+  try { fillSettings(); } catch (e) {}
+  renderAll();
+  msg.textContent = 'Vehicle deleted: ' + v.name + '.' +
+    (mine.length ? ' ' + mine.length + ' session' + (mine.length === 1 ? ' was' : 's were') + ' moved to ' + target.name + '.' : '');
+}
+if ($('addVehicleBtn')) $('addVehicleBtn').addEventListener('click', () => openVehicleForm(null));
+if ($('vehCancelBtn')) $('vehCancelBtn').addEventListener('click', closeVehicleForm);
+if ($('vehicleForm')) $('vehicleForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const value = $('vehModel').value;
+  const kwh = Number($('vehBatteryKwh').value);
+  const type = $('vehType').value || 'car';
+  if (!value) { $('vehMessage').textContent = 'Please select a vehicle model.'; return; }
+  if (value === CUSTOM_MODEL && !$('vehCustomName').value.trim()) {
+    $('vehMessage').textContent = 'Please type your vehicle name.'; return;
+  }
+  if (!kwh || kwh <= 0) { $('vehMessage').textContent = 'Please enter battery capacity in kWh.'; return; }
+  let model = value, name = value;
+  if (value === CUSTOM_MODEL) { name = $('vehCustomName').value.trim(); }
+  else if (kwh !== modelKwh(value)) { model = CUSTOM_MODEL; name = value; }
+  const fields = { name: name, type: type, brand: brandOfModelSafe(value, type) || '', model: model, batteryKwh: kwh };
+  ensureVehicles(settings);
+  let savedVehicle;
+  if (editingVehicleId) {
+    savedVehicle = getVehicle(editingVehicleId);
+    if (!savedVehicle) { $('vehMessage').textContent = 'Vehicle not found.'; return; }
+    Object.assign(savedVehicle, fields);
+    if (savedVehicle.id === settings.selectedVehicleId) syncLegacyFromVehicle(savedVehicle);
+  } else {
+    savedVehicle = sanitizeVehicleRecord(Object.assign({ id: 'vehicle-' + Date.now() }, fields));
+    settings.vehicles.push(savedVehicle);
+    settings.selectedVehicleId = savedVehicle.id;
+    formVehicleId = savedVehicle.id;
+    syncLegacyFromVehicle(savedVehicle);
+  }
+  saveAll();
+  scheduleDriveAutoSync();
+  closeVehicleForm();
+  try { fillSettings(); } catch (e2) {}
+  renderAll();
+  $('vehicleListMessage').textContent = 'Vehicle saved: ' + savedVehicle.name + ' · ' +
+    fmtNum(Number(savedVehicle.batteryKwh)) + ' kWh. Already-saved sessions keep their original numbers.';
+});
 function syncLocationChips() {
   document.querySelectorAll('[data-location-chip]').forEach((btn) =>
     btn.classList.toggle('active', btn.getAttribute('data-location-chip') === $('location').value));

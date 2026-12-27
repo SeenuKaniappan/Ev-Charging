@@ -61,6 +61,7 @@
     <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
   </div>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
+  <div id="homeVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter by vehicle"></div>
 
   <section class="card dashboard" id="dashboardCard">
     <div class="section-head">
@@ -89,12 +90,14 @@
       <div><span>Sessions</span><strong id="statSessions">0</strong></div>
       <div><span>Total km</span><strong id="statKm">—</strong></div>
     </div>
+    <div id="vehicleBreakdown" class="vehicle-breakdown hidden"></div>
     <h3>Last 6 months</h3>
     <div id="lastSix" class="month-chart" role="img" aria-label="Last 6 months charging cost chart"></div>
   </section>
 
   <section class="card">
     <h2>History</h2>
+    <div id="historyVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter history by vehicle"></div>
     <div id="history"></div>
   </section>
 
@@ -104,11 +107,7 @@
     <h2 id="formTitle">Add Charging</h2>
     <p class="hint">Simple fields first. Battery energy added and electricity used calculate automatically. Electricity used is estimated with charging loss unless you enter actual bill units.</p>
     <div class="field-label">Vehicle</div>
-    <div class="chips vehicle-chips" role="group" aria-label="Vehicle type">
-      <button type="button" class="chip" data-vehicle-chip="car">🚗 Car</button>
-      <button type="button" class="chip" data-vehicle-chip="scooter">🛵 Scooter</button>
-      <button type="button" class="chip" data-vehicle-chip="bike">🏍️ Bike</button>
-    </div>
+    <div class="chips vehicle-chips" id="addVehicleChips" role="group" aria-label="Choose vehicle"></div>
     <p class="hint" id="vehicleChipHint"></p>
     <form id="sessionForm">
       <label>Date
@@ -234,6 +233,7 @@
 </div>
 <div class="screen" id="screen-reports" data-screen="reports">
   <div class="hello-block"><h1>Reports ⭐</h1><p class="car-line">Premium · ₹150 lifetime</p></div>
+  <div id="reportsVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter reports by vehicle"></div>
   <section class="card savings-card">
     <small>⭐ PREMIUM REPORTS</small>
     <h2 id="savingsTitle">Savings vs petrol</h2>
@@ -268,7 +268,7 @@
       <li>🛣️ Cost per km report <span class="feat-tag">In app</span></li>
       <li>📤 Export to Google Drive (CSV / Excel) <span class="feat-tag">In app</span></li>
       <li>🔄 Auto Sync to Google Drive — every session updates automatically <span class="feat-tag soon">Setup needed</span></li>
-      <li>🚗 Multiple vehicles <span class="feat-tag soon">Coming soon</span></li>
+      <li>🚗🛵 Multiple vehicles — car, scooter &amp; bike with separate totals <span class="feat-tag">In app</span></li>
       <li>🔔 Charging reminder <span class="feat-tag soon">Coming soon</span></li>
       <li>🏷️ Provider-wise cost report — which provider is cheapest <span class="feat-tag">In app</span></li>
       <li>🏠 Home vs Outside comparison <span class="feat-tag">In app</span></li>
@@ -349,7 +349,7 @@
 
   <section class="card export-card">
     <h2>📤 Export to Google Drive</h2>
-    <p class="hint">Save all your charging sessions as a CSV file (opens in Excel and Google Sheets). Tap the button, then choose <strong>Google Drive</strong> in the share list to save it in your Drive.</p>
+    <p class="hint">Save all your charging sessions for all vehicles (with a Vehicle column) as a CSV file (opens in Excel and Google Sheets). Tap the button, then choose <strong>Google Drive</strong> in the share list to save it in your Drive.</p>
     <button type="button" id="exportDriveBtn" class="primary export-btn">📤 Export to Google Drive (CSV)</button>
     <p id="exportMessage" class="message" role="status"></p>
   </section>
@@ -361,9 +361,48 @@
     <button type="button" id="settingsBtn" class="footer-btn" aria-expanded="true" aria-controls="settingsSection">⚙️ Settings</button>
     <button type="button" id="supportBtn" class="footer-btn" aria-expanded="true" aria-controls="feedbackSection">💬 Support &amp; Feedback</button>
   </nav>
+
+  <section class="card" id="vehiclesSection">
+    <h2>🚗🛵 My Vehicles <span class="premium-badge">⭐ Premium</span></h2>
+    <p class="hint">Add your car, scooter and bike. Each charging entry saves to its vehicle, with separate totals in Home, History and Reports. <span id="vehiclesGateNote"></span></p>
+    <div id="vehicleList"></div>
+    <button type="button" id="addVehicleBtn" class="gold-btn">＋ Add Vehicle</button>
+    <form id="vehicleForm" class="hidden">
+      <h3 id="vehicleFormTitle">Add Vehicle</h3>
+      <label>Vehicle type
+        <select id="vehType">
+          <option value="car">Car</option>
+          <option value="scooter">Scooter</option>
+          <option value="bike">Bike (motorcycle)</option>
+        </select>
+      </label>
+      <label>Search brand or model
+        <input type="search" id="vehSearch" placeholder="Type brand or model, e.g. Ola, Ather, Nexon" autocomplete="off">
+      </label>
+      <div id="vehSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Vehicle suggestions"></div>
+      <label>Brand
+        <select id="vehBrand"></select>
+      </label>
+      <label>Model
+        <select id="vehModel"></select>
+      </label>
+      <label id="vehCustomWrap" class="hidden">Your vehicle name
+        <input type="text" id="vehCustomName" placeholder="e.g. My EV scooter" autocomplete="off">
+      </label>
+      <label>Battery capacity (kWh)
+        <input type="number" id="vehBatteryKwh" min="0.1" step="0.01" inputmode="decimal" placeholder="45">
+      </label>
+      <div class="actions">
+        <button type="submit" id="vehSaveBtn" class="primary">Save Vehicle</button>
+        <button type="button" id="vehCancelBtn" class="secondary">Cancel</button>
+      </div>
+      <p id="vehMessage" class="message" role="status"></p>
+    </form>
+    <p id="vehicleListMessage" class="message" role="status"></p>
+  </section>
   <section class="card" id="settingsSection">
     <h2>⚙️ Settings</h2>
-    <p class="hint">Set these once. Changing tariff does not change the cost of sessions already saved.</p>
+    <p class="hint">These vehicle fields edit the selected vehicle above. Changing tariff or battery size does not change sessions already saved.</p>
     <form id="settingsForm">
       <label>Vehicle type
         <select id="vehicleType">

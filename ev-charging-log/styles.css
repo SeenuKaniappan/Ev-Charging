@@ -201,3 +201,23 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .recovery-banner button{margin-top:10px}
 
 .field-error{border-color:#ff8a8a!important;box-shadow:0 0 0 3px rgba(255,90,90,.28)!important}
+
+.vehicle-filter{flex-wrap:wrap}
+.vehicle-filter .chip{flex:0 1 auto}
+.vehicle-breakdown{margin:12px 0}
+.vehicle-break-row{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:11px 13px;margin:8px 0}
+.vehicle-break-row .rowline{display:flex;justify-content:space-between;gap:10px}
+.vehicle-break-row small{color:var(--muted)}
+.vehicle-bar{height:8px;background:#173b47;border-radius:99px;overflow:hidden;margin:7px 0}
+.vehicle-bar i{display:block;height:100%;background:linear-gradient(90deg,#00b37e,#2ee6a8)}
+.session-badges{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.vehicle-badge{background:#123c47;color:#c8fff0}
+.vehicle-card{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:13px;margin:10px 0}
+.vehicle-icon{font-size:28px}
+.vehicle-info{flex:1 1 140px;min-width:0}
+.vehicle-info strong{display:block}
+.vehicle-info small{color:var(--muted)}
+.vehicle-actions{display:flex;gap:7px;flex-wrap:wrap}
+.vehicle-actions button:disabled{opacity:.45;cursor:not-allowed}
+#addVehicleBtn{margin-top:8px}
+#vehicleForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
