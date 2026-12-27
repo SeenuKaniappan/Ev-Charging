@@ -407,6 +407,27 @@
 
   </section>
 
+  <section class="card" id="backupSection">
+    <h2>🛡️ Backup &amp; Restore</h2>
+    <p class="hint">Free for everyone. Backup saves all charging records, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
+    <p id="backupStatus" class="message" role="status"></p>
+    <div class="actions backup-actions">
+      <button type="button" id="backupBtn" class="primary">⬇️ Backup my data</button>
+      <button type="button" id="restoreBtn" class="secondary">⬆️ Restore from backup</button>
+    </div>
+    <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" aria-label="Choose backup file">
+    <div id="restorePreview" class="restore-preview hidden">
+      <p id="restorePreviewText" class="message"></p>
+      <label class="check-row"><input type="checkbox" id="restoreSettingsCheck"> Also restore vehicle &amp; tariff settings from backup</label>
+      <p class="hint">Restore only adds records. It never deletes your current records. Duplicate records are skipped. Your current vehicle and tariffs stay unchanged unless you tick the box above.</p>
+      <div class="actions">
+        <button type="button" id="restoreConfirmBtn" class="primary">Add records from backup</button>
+        <button type="button" id="restoreCancelBtn" class="secondary">Cancel</button>
+      </div>
+    </div>
+    <p id="backupMessage" class="message" role="status"></p>
+  </section>
+
   <section class="card" id="feedbackSection">
     <h2>💬 Support &amp; Feedback</h2>
     <p class="hint">Any problem, idea or Premium question? Drop your feedback here — it opens your email app, ready to send to our support.</p>

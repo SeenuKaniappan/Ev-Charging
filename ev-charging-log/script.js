@@ -1,6 +1,7 @@
 'use strict';
 
 const SESSIONS_KEY = 'evChargingLog.sessions.v1';
+const corruptedStorageKeys = {};
 const SETTINGS_KEY = 'evChargingLog.settings.v1';
 // Safe storage: localStorage throws in some contexts (iPhone test file opened
 // from Files/chat preview = opaque/file origin, private mode, blocked storage).
@@ -112,7 +113,7 @@ let endSocBeforeFull = '';
 let pickedLat = null;
 let pickedLng = null;
 const LOCATIONS_KEY = 'evChargingLog.locations.v1';
-let savedLocations = load(LOCATIONS_KEY, []);
+let savedLocations = load(LOCATIONS_KEY, [], (v) => Array.isArray(v));
 if (!Array.isArray(savedLocations)) savedLocations = [];
 function modelKwh(name) {
   for (const type of Object.keys(VEHICLE_MODELS)) {
@@ -124,9 +125,10 @@ function modelKwh(name) {
 }
 
 
-let sessions = load(SESSIONS_KEY, []);
-const savedSettings = load(SETTINGS_KEY, {});
-const isFirstRun = Object.keys(savedSettings).length === 0 && load(SESSIONS_KEY, []).length === 0;
+let sessions = load(SESSIONS_KEY, [], (v) => Array.isArray(v));
+const savedSettings = load(SETTINGS_KEY, {}, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+const hadSavedSettings = Object.keys(savedSettings).length > 0;
+const isFirstRun = !hadSavedSettings && sessions.length === 0;
 let settings = Object.assign({}, DEFAULT_SETTINGS, savedSettings);
 if (!savedSettings.carModel && !savedSettings.carName) {
   // Existing user from before car selection: keep their battery size.
@@ -146,16 +148,60 @@ let viewMonth = now.getMonth(); // 0-11
 
 const $ = (id) => document.getElementById(id);
 
-function load(key, fallback) {
+// Corrupted-storage protection (v3.4): if saved data cannot be read, the raw
+// value is preserved under a recovery key and the original key is NOT
+// overwritten until the user acknowledges the recovery banner.
+function preserveCorruptedValue(key, raw) {
+  const recoveryKey = key + '.corrupt-backup';
   try {
-    const raw = storageGet(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch (e) { return fallback; }
+    if (!storageGet(recoveryKey)) storageSet(recoveryKey, raw);
+  } catch (e) { /* memory fallback already holds it via storageSet */ }
+  corruptedStorageKeys[key] = recoveryKey;
+}
+function load(key, fallback, isValid) {
+  const raw = storageGet(key);
+  if (!raw) return fallback;
+  try {
+    const value = JSON.parse(raw);
+    if (isValid && !isValid(value)) throw new Error('unexpected shape');
+    return value;
+  } catch (e) {
+    preserveCorruptedValue(key, raw);
+    return fallback;
+  }
+}
+function hasCorruptedStorage() { return Object.keys(corruptedStorageKeys).length > 0; }
+function acknowledgeCorruptedStorage() {
+  // User action: preserved raw copies stay under their recovery keys;
+  // normal saving may resume and overwrite the unreadable originals.
+  Object.keys(corruptedStorageKeys).forEach((k) => delete corruptedStorageKeys[k]);
+  const banner = document.getElementById('recoveryBanner');
+  if (banner) banner.remove();
+}
+function showRecoveryBannerIfNeeded() {
+  if (!hasCorruptedStorage() || document.getElementById('recoveryBanner')) return;
+  const banner = document.createElement('section');
+  banner.id = 'recoveryBanner';
+  banner.className = 'recovery-banner';
+  banner.setAttribute('role', 'alert');
+  banner.innerHTML = '<strong>Saved data could not be read.</strong> ' +
+    'Your old data has been preserved safely in the app and will not be overwritten. ' +
+    'The app is showing an empty list for now. Restore a backup file in Settings &gt; Backup &amp; Restore, ' +
+    'or tap below to continue with a fresh list (the preserved copy is kept).' +
+    '<br><button type="button" class="secondary" id="recoveryAckBtn">Keep preserved copy and continue</button>';
+  const main = document.querySelector('main') || document.body;
+  main.insertBefore(banner, main.firstChild);
+  document.getElementById('recoveryAckBtn').addEventListener('click', acknowledgeCorruptedStorage);
 }
 function saveAll() {
   // Returns false if persistent storage is unavailable; never throws.
-  const a = storageSet(SESSIONS_KEY, JSON.stringify(sessions));
-  const b = storageSet(SETTINGS_KEY, JSON.stringify(settings));
+  // Never overwrite a corrupted (unreadable) original until the user
+  // acknowledges the recovery banner; the raw value is preserved separately.
+  let a = true, b = true;
+  if (!corruptedStorageKeys[SESSIONS_KEY]) a = storageSet(SESSIONS_KEY, JSON.stringify(sessions));
+  else a = false;
+  if (!corruptedStorageKeys[SETTINGS_KEY]) b = storageSet(SETTINGS_KEY, JSON.stringify(settings));
+  else b = false;
   return a && b;
 }
 function round2(n) { return Math.round(n * 100) / 100; }
@@ -526,7 +572,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); } catch (e) {} }
+function renderAll() { renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 
 function resetForm() {
   const d = new Date();
@@ -1693,7 +1739,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.3';
+const APP_VERSION = '3.4';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 function togglePanel(btn, panel, onOpen) {
@@ -1899,8 +1945,8 @@ function exportFilename() {
   return 'EV-Charging-Log-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.csv';
 }
 
-function downloadCsv(filename, csv) {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+function downloadFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: (mimeType || 'text/plain') + ';charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -1909,6 +1955,36 @@ function downloadCsv(filename, csv) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function downloadCsv(filename, csv) { downloadFile(filename, csv, 'text/csv'); }
+
+// Share/download a text file. Returns 'shared', 'downloaded' or 'cancelled';
+// throws only when every route failed.
+async function shareTextFile(filename, content, mimeType, title) {
+  if (window.AndroidExport && typeof window.AndroidExport.shareFile === 'function') {
+    const result = window.AndroidExport.shareFile(filename, content, mimeType);
+    if (result === 'ok') return 'shared';
+    throw new Error('share failed');
+  }
+  if (mimeType === 'text/csv' && window.AndroidExport &&
+      typeof window.AndroidExport.shareCsv === 'function') {
+    const result = window.AndroidExport.shareCsv(filename, content);
+    if (result === 'ok') return 'shared';
+    throw new Error('share failed');
+  }
+  try {
+    if (navigator.share && typeof File !== 'undefined') {
+      const file = new File([content], filename, { type: mimeType });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: title });
+        return 'shared';
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return 'cancelled';
+  }
+  downloadFile(filename, content, mimeType);
+  return 'downloaded';
 }
 
 async function exportToDrive() {
@@ -1920,46 +1996,281 @@ async function exportToDrive() {
   const filename = exportFilename();
   const csv = buildSessionsCsv(sessions);
   const count = sessions.length + (sessions.length === 1 ? ' session' : ' sessions');
-
-  // 1) Android app: native bridge opens the Android share sheet with the file.
-  if (window.AndroidExport && typeof window.AndroidExport.shareCsv === 'function') {
-    try {
-      const result = window.AndroidExport.shareCsv(filename, csv);
-      msg.textContent = result === 'ok'
-        ? 'Choose Google Drive in the share list to save ' + filename + ' (' + count + ') in your Drive.'
-        : 'Export could not open the share list. Please try again.';
-      return;
-    } catch (err) { /* fall through to web options */ }
-  }
-
-  // 2) Browser / iPhone: Web Share API with the file attached.
   try {
-    if (navigator.share && typeof File !== 'undefined') {
-      const file = new File([csv], filename, { type: 'text/csv' });
-      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        msg.textContent = 'Choose Google Drive in the share list to save ' + filename + ' (' + count + ') in your Drive.';
-        await navigator.share({ files: [file], title: 'EV Charging Log export' });
-        return;
-      }
-    }
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
+    const how = await shareTextFile(filename, csv, 'text/csv', 'EV Charging Log export');
+    if (how === 'shared') {
+      msg.textContent = 'Choose Google Drive in the share list to save ' + filename + ' (' + count + ') in your Drive.';
+    } else if (how === 'cancelled') {
       msg.textContent = 'Export cancelled — nothing was shared.';
-      return;
+    } else {
+      msg.textContent = filename + ' downloaded (' + count + '). Open your Downloads / Files and upload it to Google Drive.';
     }
-    // Any other share failure: fall back to a plain download below.
-  }
-
-  // 3) Fallback: download the CSV file.
-  try {
-    downloadCsv(filename, csv);
-    msg.textContent = filename + ' downloaded (' + count + '). Open your Downloads / Files and upload it to Google Drive.';
   } catch (err) {
     msg.textContent = 'Export did not work on this phone. Please try again, or use Support & Feedback below.';
   }
 }
 
 $('exportDriveBtn').addEventListener('click', exportToDrive);
+
+// ---- v3.4 Priority 1: Backup & Restore (free, never paywalled) ----
+// Lossless JSON backup: sessions + settings + saved locations.
+// Restore is merge-only: it adds new records, skips duplicates, and never
+// deletes or overwrites existing records. Settings restore is opt-in.
+const BACKUP_SCHEMA_VERSION = 1;
+const BACKUP_META_KEY = 'evChargingLog.backupMeta.v1';
+let pendingRestore = null;
+
+function buildBackupObject() {
+  return {
+    app: 'EV Charging Log',
+    backupVersion: BACKUP_SCHEMA_VERSION,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
+    exportedAt: new Date().toISOString(),
+    recordCount: sessions.length,
+    settings: Object.assign({}, settings),
+    sessions: sessions.map((s) => Object.assign({}, s)),
+    savedLocations: savedLocations.slice()
+  };
+}
+function backupFilename() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return 'EV-Charging-Log-Backup-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.json';
+}
+function getBackupMeta() {
+  const meta = load(BACKUP_META_KEY, null, (v) => !!v && typeof v === 'object');
+  return meta && meta.at ? meta : null;
+}
+function renderBackupStatus() {
+  const el = $('backupStatus');
+  if (!el) return;
+  const meta = getBackupMeta();
+  const countText = sessions.length + (sessions.length === 1 ? ' record' : ' records') + ' in app now.';
+  if (meta) {
+    const when = new Date(meta.at).toLocaleString('en-IN',
+      { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    el.textContent = 'Last backup: ' + when + ' · ' + meta.count +
+      (meta.count === 1 ? ' record' : ' records') + '. ' + countText;
+  } else {
+    el.textContent = 'No backup yet. ' + countText + ' Take a backup to keep your records safe.';
+  }
+}
+async function backupMyData() {
+  const msg = $('backupMessage');
+  if (!sessions.length) {
+    msg.textContent = 'No charging records yet — add a charging session first, then take a backup.';
+    return;
+  }
+  const filename = backupFilename();
+  const content = JSON.stringify(buildBackupObject(), null, 2);
+  try {
+    const how = await shareTextFile(filename, content, 'application/json', 'EV Charging Log backup');
+    if (how === 'cancelled') {
+      msg.textContent = 'Backup cancelled — no file was saved.';
+      return;
+    }
+    storageSet(BACKUP_META_KEY, JSON.stringify(
+      { at: Date.now(), count: sessions.length, filename: filename }));
+    renderBackupStatus();
+    msg.textContent = how === 'shared'
+      ? 'Backup ready: ' + filename + ' (' + sessions.length + ' records). Choose Google Drive, WhatsApp or email in the share list to keep it safe.'
+      : 'Backup downloaded: ' + filename + ' (' + sessions.length + ' records). Keep this file safe — you need it to restore on a new phone.';
+  } catch (err) {
+    msg.textContent = 'Backup did not work on this phone. Please try again. Your records are still safe in the app.';
+  }
+}
+
+function sanitizeBackupSession(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const date = String(raw.date || '');
+  const startTime = String(raw.startTime || '');
+  const startSoc = Number(raw.startSoc);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!/^\d{2}:\d{2}/.test(startTime)) return null;
+  if (!isFinite(startSoc) || startSoc < 0 || startSoc > 100) return null;
+  const endSoc = raw.endSoc == null || raw.endSoc === '' ? null : Number(raw.endSoc);
+  if (endSoc != null && (!isFinite(endSoc) || endSoc < startSoc || endSoc > 100)) return null;
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Number(v));
+  const str = (v, max) => String(v == null ? '' : v).slice(0, max || 200);
+  return {
+    id: raw.id != null && raw.id !== '' ? raw.id : ('restored-' + date + '-' + startTime + '-' + startSoc),
+    date: date,
+    startTime: startTime.slice(0, 5),
+    endTime: raw.endTime ? String(raw.endTime).slice(0, 5) : null,
+    startSoc: startSoc,
+    endSoc: endSoc,
+    location: raw.location === 'outside' ? 'outside' : 'home',
+    tariffUsed: num(raw.tariffUsed),
+    unitsKwh: num(raw.unitsKwh),
+    costInr: num(raw.costInr),
+    durationMin: num(raw.durationMin),
+    provider: raw.provider ? str(raw.provider, 80) : null,
+    providerOther: str(raw.providerOther, 80),
+    chargeType: raw.chargeType ? str(raw.chargeType, 20) : null,
+    odometerKm: num(raw.odometerKm),
+    chargedToFull: !!raw.chargedToFull,
+    note: str(raw.note, 500),
+    locationName: str(raw.locationName, 200),
+    unitsOverride: num(raw.unitsOverride),
+    totalCostOverride: num(raw.totalCostOverride),
+    latitude: num(raw.latitude),
+    longitude: num(raw.longitude),
+    updatedAt: num(raw.updatedAt) || Date.now()
+  };
+}
+function sanitizeBackupSettings(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const num = (v, fallback) => (isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
+  const out = Object.assign({}, DEFAULT_SETTINGS);
+  out.batteryKwh = num(raw.batteryKwh, DEFAULT_SETTINGS.batteryKwh) || DEFAULT_SETTINGS.batteryKwh;
+  out.homeTariff = num(raw.homeTariff, DEFAULT_SETTINGS.homeTariff);
+  out.outsideTariff = num(raw.outsideTariff, DEFAULT_SETTINGS.outsideTariff);
+  out.chargerKw = num(raw.chargerKw, DEFAULT_SETTINGS.chargerKw);
+  out.meterReading = raw.meterReading == null ? '' : String(raw.meterReading).slice(0, 30);
+  out.vehicleType = VEHICLE_MODELS[raw.vehicleType] ? raw.vehicleType : 'car';
+  out.carModel = String(raw.carModel || DEFAULT_SETTINGS.carModel).slice(0, 120);
+  out.carName = String(raw.carName || out.carModel).slice(0, 120);
+  out.customCarName = String(raw.customCarName || '').slice(0, 120);
+  return out;
+}
+function sessionExactKey(s) {
+  return [s.date, s.startTime, s.endTime || '', s.startSoc,
+    s.endSoc == null ? '' : s.endSoc, s.location,
+    s.costInr == null ? '' : s.costInr].join('|');
+}
+// Parse + validate a backup file. Throws Error with a user-readable message.
+// Never touches existing data.
+function parseBackupText(text) {
+  let data;
+  try { data = JSON.parse(text); }
+  catch (e) { throw new Error('This file is not a valid EV Charging Log backup. Please choose the backup .json file.'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      !Array.isArray(data.sessions)) {
+    throw new Error('This file is not an EV Charging Log backup. Please choose the backup .json file.');
+  }
+  const version = Number(data.schemaVersion || data.backupVersion || 1);
+  if (version > BACKUP_SCHEMA_VERSION) {
+    throw new Error('This backup was made by a newer app version. Please update the app first, then restore.');
+  }
+  const clean = [];
+  let invalid = 0;
+  data.sessions.forEach((raw) => {
+    const s = sanitizeBackupSession(raw);
+    if (s) clean.push(s); else invalid++;
+  });
+  return {
+    exportedAt: data.exportedAt || null,
+    appVersion: data.appVersion || '',
+    settings: sanitizeBackupSettings(data.settings),
+    sessions: clean,
+    totalInFile: data.sessions.length,
+    invalidCount: invalid,
+    savedLocations: Array.isArray(data.savedLocations)
+      ? data.savedLocations.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200))
+      : []
+  };
+}
+// Work out what a restore would do, without changing anything.
+function planRestore(backup) {
+  const existingIds = new Set(sessions.map((s) => String(s.id)));
+  const existingKeys = new Set(sessions.map(sessionExactKey));
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  const toAdd = [];
+  let duplicates = 0;
+  backup.sessions.forEach((s) => {
+    const id = String(s.id);
+    const key = sessionExactKey(s);
+    if (existingIds.has(id) || existingKeys.has(key) || seenIds.has(id) || seenKeys.has(key)) {
+      duplicates++;
+    } else {
+      toAdd.push(s);
+    }
+    seenIds.add(id);
+    seenKeys.add(key);
+  });
+  return { toAdd: toAdd, duplicateCount: duplicates };
+}
+function clearRestorePreview() {
+  pendingRestore = null;
+  $('restorePreview').classList.add('hidden');
+  $('restoreFile').value = '';
+}
+async function onRestoreFileChosen() {
+  const input = $('restoreFile');
+  const msg = $('backupMessage');
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = typeof file.text === 'function'
+      ? await file.text()
+      : await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = reject;
+          reader.readAsText(file);
+        });
+    const backup = parseBackupText(text);
+    const plan = planRestore(backup);
+    pendingRestore = { backup: backup, plan: plan };
+    const when = backup.exportedAt
+      ? new Date(backup.exportedAt).toLocaleString('en-IN',
+          { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+      : 'date not in file';
+    const vehicle = backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file';
+    $('restorePreviewText').textContent =
+      'Backup from ' + when + ' · Vehicle: ' + vehicle + ' · ' +
+      backup.totalInFile + ' records in file · ' + plan.toAdd.length + ' new · ' +
+      plan.duplicateCount + ' duplicates (will be skipped)' +
+      (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
+    // Only pre-tick settings restore when this phone has no saved settings.
+    $('restoreSettingsCheck').checked = !hadSavedSettings && !!backup.settings;
+    $('restorePreview').classList.remove('hidden');
+    msg.textContent = 'Check the details above, then tap "Add records from backup". Nothing is changed yet.';
+  } catch (err) {
+    clearRestorePreview();
+    msg.textContent = (err && err.message) ||
+      'Restore did not work. Your current records are safe and unchanged.';
+  }
+}
+function confirmRestore() {
+  const msg = $('backupMessage');
+  if (!pendingRestore) { msg.textContent = 'Choose a backup file first.'; return; }
+  const backup = pendingRestore.backup;
+  const plan = pendingRestore.plan;
+  const restoreSettings = $('restoreSettingsCheck').checked && !!backup.settings;
+  // Merge only: append new records, union saved locations, never delete.
+  sessions = sessions.concat(plan.toAdd);
+  backup.savedLocations.forEach((name) => {
+    if (!savedLocations.some((x) => x.toLowerCase() === name.toLowerCase())) {
+      savedLocations.push(name);
+    }
+  });
+  storageSet(LOCATIONS_KEY, JSON.stringify(savedLocations));
+  if (restoreSettings) settings = backup.settings;
+  const saved = saveAll();
+  clearRestorePreview();
+  try { fillSettings(); } catch (e) {}
+  renderAll();
+  try { scheduleDriveAutoSync(); } catch (e) {}
+  msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' records added, ' +
+    plan.duplicateCount + ' duplicates skipped' +
+    (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
+    (restoreSettings ? ' Vehicle and tariff settings restored from backup.' : ' Your vehicle and tariff settings were kept.') +
+    (saved ? '' : ' Note: this phone/browser is not allowing permanent saving, so install the app / add it to Home Screen.');
+}
+$('backupBtn').addEventListener('click', backupMyData);
+$('restoreBtn').addEventListener('click', () => $('restoreFile').click());
+$('restoreFile').addEventListener('change', onRestoreFileChosen);
+$('restoreConfirmBtn').addEventListener('click', confirmRestore);
+$('restoreCancelBtn').addEventListener('click', () => {
+  clearRestorePreview();
+  $('backupMessage').textContent = 'Restore cancelled — nothing was changed.';
+});
+renderBackupStatus();
+showRecoveryBannerIfNeeded();
+
 
 // ---- v2.2: Auto Sync to Google Drive (GIS token client, drive.file scope) ----
 // One CSV file in the USER'S OWN Drive, updated after every session change.

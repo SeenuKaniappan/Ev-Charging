@@ -180,3 +180,10 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 #mapBox{height:340px;border-radius:18px;overflow:hidden;z-index:0}
 @media (max-width:380px){.hero-card strong{font-size:36px}.stats strong{font-size:18px}
 .vehicle-chips .chip{font-size:13px;gap:3px}.card{padding:15px}body{padding-left:10px;padding-right:10px}}
+
+.backup-actions{flex-wrap:wrap}.backup-actions button{flex:1 1 160px}
+.restore-preview{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.check-row{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;margin:10px 0}
+.check-row input{width:20px;height:20px;flex:0 0 20px;margin-top:1px}
+.recovery-banner{background:#3a2a12;border:1px solid #a97b1f;color:#ffe9b8;border-radius:16px;padding:14px;margin:12px 0;line-height:1.5;font-size:14px}
+.recovery-banner button{margin-top:10px}
