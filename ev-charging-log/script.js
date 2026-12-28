@@ -380,6 +380,10 @@ sessions.forEach((s) => {
   if (!s.vehicleId) { s.vehicleId = settings.selectedVehicleId; migratedVehicleData = true; }
 });
 let vehicleFilter = 'all';
+let historySearchText = '';
+let historyExpandedMonths = null; // Set of month keys; null = latest month only
+let historyVisibleCounts = {}; // month key -> entries shown (20 at a time)
+let historyLatestMonthSeen = null;
 let formVehicleId = settings.selectedVehicleId;
 let editingVehicleId = null;
 let editingId = null;
@@ -1104,20 +1108,36 @@ function renderSummary() {
   }).join('');
 }
 
+function historySearchMatches(s, query) {
+  if (!query) return true;
+  const hay = [s.locationName, providerLabel(s), s.provider, s.providerOther, s.note,
+    sessionVehicleName(s), s.location, s.chargeType, s.date, fmtDate(s.date)]
+    .filter(Boolean).join(' ').toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+function historyMonthLabel(key) {
+  const m = /^(\d{4})-(\d{2})$/.exec(key || '');
+  return m ? monthName(Number(m[1]), Number(m[2]) - 1) : 'Unknown date';
+}
 function renderHistory() {
   const box = $('history');
+  if (!box) return;
   if (!sessions.length) {
     box.innerHTML = '<p class="empty">No charging sessions yet. Add your first session above.</p>';
     return;
   }
-  const sorted = filteredByVehicle(sessions.slice()).sort((a, b) =>
-    (b.date + (b.startTime || '')).localeCompare(a.date + (a.startTime || '')));
+  const query = historySearchText.trim();
+  const sorted = filteredByVehicle(sessions.slice())
+    .filter((s) => historySearchMatches(s, query))
+    .sort((a, b) => ((b.date || '') + (b.startTime || '')).localeCompare((a.date || '') + (a.startTime || '')));
   if (!sorted.length) {
-    box.innerHTML = '<p class="empty">No charging sessions for this vehicle yet.</p>';
+    box.innerHTML = query
+      ? '<p class="empty">No charging sessions match your search. Try a different location, provider or note.</p>'
+      : '<p class="empty">No charging sessions for this vehicle yet.</p>';
     return;
   }
   const odoMap = odometerStats();
-  box.innerHTML = sorted.map((s) => {
+  const cardHtml = (s) => {
     const finished = s.endSoc != null && s.endTime;
     const increase = finished && s.startSoc != null ? s.endSoc - s.startSoc : null;
     const costPerPercent = finished && increase > 0 && isFinite(s.costInr) ? round2(s.costInr / increase) : null;
@@ -1183,7 +1203,59 @@ function renderHistory() {
         '<button type="button" class="secondary small" data-edit="' + esc(s.id) + '" aria-label="Edit session on ' + fmtDate(s.date) + '">Edit</button>' +
         '<button type="button" class="danger small" data-delete="' + esc(s.id) + '" aria-label="Delete session on ' + fmtDate(s.date) + '">Delete</button>' +
       '</div></div>';
+  };
+  // Group filtered entries by month, newest month first.
+  const groups = [];
+  const byKey = {};
+  sorted.forEach((s) => {
+    const key = /^\d{4}-\d{2}/.test(s.date || '') ? s.date.slice(0, 7) : 'unknown';
+    if (!byKey[key]) { byKey[key] = { key, rows: [] }; groups.push(byKey[key]); }
+    byKey[key].rows.push(s);
+  });
+  if (historyExpandedMonths === null) historyExpandedMonths = new Set([groups[0].key]);
+  else if (historyLatestMonthSeen && groups[0].key !== historyLatestMonthSeen) historyExpandedMonths.add(groups[0].key);
+  historyLatestMonthSeen = groups[0].key;
+  box.innerHTML = groups.map((g) => {
+    const cost = round2(g.rows.reduce((a, s) => a + (isFinite(Number(s.costInr)) && s.costInr != null ? Number(s.costInr) : 0), 0));
+    const kwh = round2(g.rows.reduce((a, s) => {
+      const e = sessionEnergy(s);
+      return a + (e.consumedKwh != null && isFinite(Number(e.consumedKwh)) ? Number(e.consumedKwh) : 0);
+    }, 0));
+    // While searching, expand every month with matches so results are visible.
+    const expanded = query ? true : historyExpandedMonths.has(g.key);
+    const visible = Math.min(historyVisibleCounts[g.key] || 20, g.rows.length);
+    const shown = expanded ? g.rows.slice(0, visible) : [];
+    const remaining = g.rows.length - visible;
+    return '<div class="history-month" data-history-month="' + esc(g.key) + '">' +
+      '<button type="button" class="history-month-head" data-history-toggle="' + esc(g.key) +
+        '" aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
+        '<span><strong>' + esc(historyMonthLabel(g.key)) + '</strong>' +
+        '<span class="history-month-meta">' + g.rows.length + ' session' + (g.rows.length === 1 ? '' : 's') +
+        ' · ' + fmtMoney(cost) + ' · ' + fmtNum(kwh) + ' kWh</span></span>' +
+        '<span class="history-month-chevron" aria-hidden="true">' + (expanded ? '⌃' : '⌄') + '</span></button>' +
+      shown.map(cardHtml).join('') +
+      (expanded && remaining > 0
+        ? '<button type="button" class="history-show-more" data-history-more="' + esc(g.key) + '">Show more ' +
+          esc(historyMonthLabel(g.key)) + ' entries (' + remaining + ' more) ↓</button>'
+        : '') +
+      '</div>';
   }).join('');
+  box.querySelectorAll('[data-history-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-history-toggle');
+      if (historyExpandedMonths === null) historyExpandedMonths = new Set();
+      if (historyExpandedMonths.has(key)) historyExpandedMonths.delete(key);
+      else historyExpandedMonths.add(key);
+      renderHistory();
+    });
+  });
+  box.querySelectorAll('[data-history-more]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-history-more');
+      historyVisibleCounts[key] = (historyVisibleCounts[key] || 20) + 20;
+      renderHistory();
+    });
+  });
   box.querySelectorAll('[data-edit]').forEach((btn) => {
     btn.addEventListener('click', () => startEdit(btn.getAttribute('data-edit')));
   });
@@ -1219,6 +1291,8 @@ function renderVehicleFilters() {
     box.querySelectorAll('[data-vehicle-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         vehicleFilter = btn.getAttribute('data-vehicle-filter');
+        historyVisibleCounts = {};
+        historyExpandedMonths = null;
         renderVehicleFilters(); renderSummary(); renderHistory();
         try { renderPremiumReports(); } catch (e) {}
       });
@@ -2596,6 +2670,12 @@ if (migratedVehicleData && !isFirstRun) { try { saveAll(); } catch (e) {} }
 fillSettings();
 pruneReminders();
 reminders.forEach((r) => { if (r.status === 'scheduled' && r.fireAt > Date.now()) nativeReminderSchedule(r); });
+if ($('historySearch')) $('historySearch').addEventListener('input', (e) => {
+  historySearchText = e.target.value || '';
+  historyVisibleCounts = {};
+  renderHistory();
+});
+
 renderAll();
 checkReminders();
 setInterval(() => { checkReminders(); }, 20000);
@@ -2609,7 +2689,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.14';
+const APP_VERSION = '3.15';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
