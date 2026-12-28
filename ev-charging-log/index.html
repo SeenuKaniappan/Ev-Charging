@@ -126,14 +126,14 @@
         </label>
       </div>
       <div class="grid2">
-        <label><span class="label-title">Start battery %</span>
+        <label><span class="label-title">Start battery level (%)</span>
           <input type="number" id="startSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="20">
         </label>
-        <label><span class="label-title">End battery %<span class="label-sub">(optional)</span></span>
+        <label><span class="label-title">End battery level (%)<span class="label-sub">(optional)</span></span>
           <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
         </label>
       </div>
-      <p class="hint">End time and end battery % are optional — add them later if still charging.</p>
+      <p class="hint">End time and end battery level (%) are optional — add them later if still charging.</p>
       <div class="field-label">Location</div>
       <div class="chips location-chips" role="group" aria-label="Charging location">
         <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
@@ -149,17 +149,17 @@
         <span>📷 Scan receipt or screenshot</span>
         <span class="premium-badge">Premium</span>
       </button>
-      <p class="hint scan-hint">Fills units, cost and provider from a charging bill photo. Check the values before saving. Needs internet.</p>
+      <p class="hint scan-hint">Fills units, cost and charging company from a charging bill photo. Check the values before saving. Needs internet.</p>
       <input type="file" id="scanFile" accept="image/*" class="hidden" aria-label="Choose receipt photo">
       <p id="scanMessage" class="message" role="status"></p>
       <details id="moreDetails" class="more-details">
         <summary>More details (optional)</summary>
         <div class="more-body">
-          <label>Provider
+          <label>Charging company (provider)
             <select id="provider"></select>
           </label>
-          <label id="providerOtherWrap" class="hidden">Provider name
-            <input type="text" id="providerOther" placeholder="Type provider name" autocomplete="off">
+          <label id="providerOtherWrap" class="hidden">Charging company name
+            <input type="text" id="providerOther" placeholder="Type charging company name" autocomplete="off">
           </label>
           <div class="field-label">Charging type</div>
           <div class="segmented" role="group" aria-label="Charging type">
@@ -172,7 +172,7 @@
             <input type="checkbox" id="chargedToFull" class="toggle">
           </label>
           <div class="grid2">
-            <label>Odometer (km, optional)
+            <label>Vehicle kilometre reading (odometer, km, optional)
               <input type="number" id="odometerKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 19564">
             </label>
             <div class="loc-field">
@@ -186,14 +186,14 @@
           <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
           <p id="mapMessage" class="message" role="status"></p>
           <div class="grid2">
-            <label>Actual electricity used (kWh, optional)
+            <label>Units from electricity meter / bill (actual kWh, optional)
               <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
             </label>
-            <label>Total cost paid (₹, optional)
+            <label>Actual total cost paid (₹, optional)
               <input type="number" id="totalCostOverride" min="0" step="0.01" inputmode="decimal" placeholder="Actual amount paid">
             </label>
           </div>
-          <p class="hint">Leave actual electricity / total cost blank to estimate automatically from battery % + charging loss (Settings) and tariff. Enter bill/meter units for exact cost.</p>
+          <p class="hint">Leave meter units / actual cost blank and the app will show an <strong>estimated</strong> cost from battery level (%) + charging loss and electricity rate. Enter bill/meter units and actual paid amount for exact actual values.</p>
           <label>Note (optional)
             <input type="text" id="note" placeholder="e.g. Chennai trip" autocomplete="off">
           </label>
@@ -201,7 +201,7 @@
       </details>
       <div class="reminder-box" id="reminderBox">
         <label class="toggle-row reminder-toggle-row">
-          <span>🔔 Remind me <span class="premium-badge">Premium</span><br><small>Notify me when charging time is over</small></span>
+          <span>🔔 Remind me <span class="premium-badge">Premium</span><br><small>Reminder notification after selected time</small></span>
           <input type="checkbox" id="reminderEnabled" class="toggle">
         </label>
         <div id="reminderOptions" class="hidden">
@@ -217,7 +217,7 @@
           <p class="hint" id="reminderHint"></p>
         </div>
       </div>
-      <div id="preview" class="preview" aria-live="polite">Enter start and end battery % to see units and cost.</div>
+      <div id="preview" class="preview" aria-live="polite">Enter start and end battery level (%) to see estimated/actual units and cost.</div>
       <div class="actions">
         <button type="submit" id="saveBtn" class="primary gold-save">Save Charging</button>
         <button type="button" id="cancelEditBtn" class="secondary hidden">Cancel Edit</button>
@@ -259,8 +259,8 @@
   <section class="card savings-card">
     <small>⭐ PREMIUM REPORTS</small>
     <h2 id="savingsTitle">Savings vs petrol</h2>
-    <strong id="savingsValue">Add odometer readings</strong>
-    <p class="hint" id="savingsNote">Add odometer km in charging entries to see your estimated petrol savings here.</p>
+    <strong id="savingsValue">Add kilometre readings</strong>
+    <p class="hint" id="savingsNote">Add vehicle kilometre readings in charging entries to see your estimated petrol savings here.</p>
     <div class="stats">
       <div><span>Cheapest charging</span><strong id="reportCheapest">—</strong></div>
       <div><span>Avg cost / km</span><strong id="reportCostPerKm">—</strong></div>
@@ -284,17 +284,17 @@
     </div>
     <h3>Premium features</h3>
     <ul class="premium-features">
-      <li>📷 Scan receipt or screenshot — units, cost &amp; provider auto-fill <span class="feat-tag">In app</span></li>
+      <li>📷 Scan receipt or screenshot — units, cost &amp; charging company auto-fill <span class="feat-tag">In app</span></li>
       <li>📊 Monthly report chart <span class="feat-tag">In app</span></li>
       <li>⛽ Petrol vs EV savings report <span class="feat-tag">In app</span></li>
       <li>🛣️ Cost per km report <span class="feat-tag">In app</span></li>
-      <li>📤 Export to Google Drive (CSV / Excel) <span class="feat-tag">In app</span></li>
-      <li>🔄 Auto Sync to Google Drive — every session updates automatically <span class="feat-tag soon">Setup needed</span></li>
+      <li>📤 CSV export — opens in Excel &amp; Google Sheets <span class="feat-tag">In app</span></li>
+      <li>🔄 Automatic Google Drive backup — after developer setup is completed <span class="feat-tag soon">Setup needed</span></li>
       <li>🚗🛵 Multiple vehicles — car, scooter &amp; bike with separate totals <span class="feat-tag">In app</span></li>
-      <li>🔔 Charging reminder — notification when charging time is over <span class="feat-tag">In app</span></li>
-      <li>🏷️ Provider-wise cost report — which provider is cheapest <span class="feat-tag">In app</span></li>
+      <li>🔔 Charging reminder notification <span class="feat-tag">In app</span></li>
+      <li>🏷️ Charging-company cost report — which company is cheapest <span class="feat-tag">In app</span></li>
       <li>🏠 Home vs Outside comparison <span class="feat-tag">In app</span></li>
-      <li>🚫 No ads <span class="feat-tag">In app</span></li>
+      <li>🚫 No ads in this app version <span class="feat-tag">In app</span></li>
     </ul>
 
     <h3>See Premium with sample data</h3>
@@ -311,7 +311,7 @@
         <div class="demo-stat"><span>Sessions</span><strong>9</strong></div>
         <div class="demo-stat"><span>Distance</span><strong>1,240 km</strong></div>
         <div class="demo-stat"><span>Avg cost / km</span><strong>₹1.49/km</strong></div>
-        <div class="demo-stat save"><span>Saved vs petrol</span><strong>₹6,355</strong></div>
+        <div class="demo-stat save"><span>Saved vs petrol</span><strong>₹6,835</strong></div>
       </div>
       <div class="demo-chart-title">Monthly cost — last 6 months</div>
       <div class="demo-chart">
@@ -326,13 +326,13 @@
         <div>🏠 Home<br><strong>₹1,215</strong> · 81 kWh · ₹15.00/kWh</div>
         <div>🔌 Outside<br><strong>₹630</strong> · 42 kWh · ₹15.00/kWh</div>
       </div>
-      <div class="demo-provider">🏷️ Cheapest provider: <strong>Home ₹15.00/kWh</strong> · Statiq ₹24.50/kWh · Tata Power EZ Charge ₹21.00/kWh</div>
+      <div class="demo-provider">🏷️ Cheapest charging company: <strong>Home ₹15.00/kWh</strong> · Statiq ₹24.50/kWh · Tata Power EZ Charge ₹21.00/kWh</div>
       <div class="demo-history">
-        <div class="demo-entry"><strong>24 Dec 2026</strong> <span class="badge">Home</span><br>20% → 80% (+60%) · 27 units · ₹405 · ₹15.00/kWh<br>Home · AC · 📍 Home · Odometer 20,804 km</div>
-        <div class="demo-entry"><strong>21 Dec 2026</strong> <span class="badge">Outside</span><br>18% → 85% (+67%) · 30.2 units · ₹740 · ₹24.50/kWh<br>Statiq · DC · 📍 Highway charging stop · Odometer 20,512 km</div>
-        <div class="demo-entry"><strong>18 Dec 2026</strong> <span class="badge">Home</span><br>32% → 90% (+58%) · 26.1 units · ₹392 · ₹15.00/kWh<br>Home · AC · 📍 Home · Odometer 20,196 km</div>
+        <div class="demo-entry"><strong>24 Dec 2026</strong> <span class="badge">Home</span><br>20% → 80% (+60%) · 27 units · ₹405 · ₹15.00/kWh<br>Home · AC · 📍 Home · Vehicle reading 20,804 km</div>
+        <div class="demo-entry"><strong>21 Dec 2026</strong> <span class="badge">Outside</span><br>18% → 85% (+67%) · 30.2 units · ₹740 · ₹24.50/kWh<br>Statiq · DC · 📍 Highway charging stop · Vehicle reading 20,512 km</div>
+        <div class="demo-entry"><strong>18 Dec 2026</strong> <span class="badge">Home</span><br>32% → 90% (+58%) · 26.1 units · ₹392 · ₹15.00/kWh<br>Home · AC · 📍 Home · Vehicle reading 20,196 km</div>
       </div>
-      <p class="demo-note">Sample data shown for preview. Your real report uses your own charging entries.</p>
+      <p class="demo-note">Sample savings: 1,240 km at petrol ₹105/litre and 15 km/litre = ₹8,680 petrol cost; minus ₹1,845 EV cost = ₹6,835 saved. Sample data shown for preview. Your real report uses your own entries and your Settings assumptions.</p>
     </div>
 
     <h3>Your reports</h3>
@@ -349,9 +349,9 @@
 
 
   <section class="card export-card" id="driveSyncCard">
-    <h2>🔄 Auto Sync to Google Drive <span class="premium-badge">⭐ Premium</span></h2>
+    <h2>🔄 Automatic Google Drive backup <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint">⭐ Premium feature — free to test in this test version.</p>
-    <p class="hint">Connect your Google account once. After that, every charging session you save, edit or delete will update automatically in your own Google Drive (file: <strong>EV-Charging-Log-AutoSync.csv</strong>). No internet? It will sync when internet comes back.</p>
+    <p class="hint">Setup needed first: this works only after the developer completes Google OAuth setup (Advanced setup below). After setup and connecting your Google account once, every charging session you save, edit or delete will update automatically in your own Google Drive (file: <strong>EV-Charging-Log-AutoSync.csv</strong>). Until setup is complete, use manual CSV export / Backup below — they work now.</p>
     <p id="driveSyncStatus" class="message" role="status">Not connected.</p>
     <div class="actions drive-sync-actions">
       <button type="button" id="driveConnectBtn" class="primary">Connect Google Drive</button>
@@ -359,7 +359,7 @@
       <button type="button" id="driveDisconnectBtn" class="secondary hidden">Disconnect</button>
     </div>
     <details id="driveSetupDetails" class="drive-setup">
-      <summary>Advanced setup (Google Client ID)</summary>
+      <summary>Advanced developer setup (Google Client ID)</summary>
       <p class="hint">Auto sync needs a Google Client ID from the app developer (one-time setup in Google Cloud). Paste it here and tap Save. Without it, Connect cannot work — manual Export below still works.</p>
       <label>Google OAuth Client ID
         <input type="text" id="driveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
@@ -378,7 +378,7 @@
 
 </div>
 <div class="screen" id="screen-settings" data-screen="settings">
-  <div class="hello-block"><h1>Settings</h1><p class="car-line">Vehicle, tariff and support</p></div>
+  <div class="hello-block"><h1>Settings</h1><p class="car-line">Vehicle, electricity rate and support</p></div>
   <nav class="footer-btns sr-only" aria-hidden="true">
     <button type="button" id="settingsBtn" class="footer-btn" aria-expanded="true" aria-controls="settingsSection">⚙️ Settings</button>
     <button type="button" id="supportBtn" class="footer-btn" aria-expanded="true" aria-controls="feedbackSection">💬 Support &amp; Feedback</button>
@@ -424,7 +424,7 @@
   </section>
   <section class="card" id="settingsSection">
     <h2>⚙️ Settings</h2>
-    <p class="hint">These vehicle fields edit the selected vehicle above. Changing tariff or battery size does not change sessions already saved.</p>
+    <p class="hint">These vehicle fields edit the selected vehicle above. Changing electricity rate or battery size does not change sessions already saved.</p>
     <form id="settingsForm">
       <label>Vehicle type
         <select id="vehicleType">
@@ -456,10 +456,10 @@
         </label>
       </div>
       <div class="grid2">
-        <label>Home tariff (₹/unit)
+        <label>Home electricity rate (₹/unit)
           <input type="number" id="homeTariff" min="0" step="0.01" inputmode="decimal" required>
         </label>
-        <label>Outside tariff (₹/unit)
+        <label>Outside electricity rate (₹/unit)
           <input type="number" id="outsideTariff" min="0" step="0.01" inputmode="decimal" required>
         </label>
       </div>
@@ -471,7 +471,7 @@
           <input type="number" id="chargingLossDcPct" min="0" max="50" step="0.5" inputmode="decimal" required>
         </label>
       </div>
-      <p class="hint">Electricity used is estimated as battery energy added + this loss, unless you enter actual bill/meter units in a charging entry. Default: AC 10%, DC 5%.</p>
+      <p class="hint">Electricity used is estimated as battery energy added + this loss, unless you enter actual bill/meter units in a charging entry; estimated values are labelled estimated. Default: AC 10%, DC 5%.</p>
       <div class="grid2">
         <label>Petrol price (₹/litre)
           <input type="number" id="petrolPriceInr" min="0" step="0.5" inputmode="decimal" required>
@@ -501,8 +501,8 @@
     <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" aria-label="Choose backup file">
     <div id="restorePreview" class="restore-preview hidden">
       <p id="restorePreviewText" class="message"></p>
-      <label class="check-row"><input type="checkbox" id="restoreSettingsCheck"> Also restore vehicle &amp; tariff settings from backup</label>
-      <p class="hint">Restore only adds records. It never deletes your current records. Duplicate records are skipped. Your current vehicle and tariffs stay unchanged unless you tick the box above.</p>
+      <label class="check-row"><input type="checkbox" id="restoreSettingsCheck"> Also restore vehicle &amp; electricity-rate settings from backup</label>
+      <p class="hint">Restore only adds records. It never deletes your current records. Duplicate records are skipped. Your current vehicle and electricity rates stay unchanged unless you tick the box above.</p>
       <div class="actions">
         <button type="button" id="restoreConfirmBtn" class="primary">Add records from backup</button>
         <button type="button" id="restoreCancelBtn" class="secondary">Cancel</button>

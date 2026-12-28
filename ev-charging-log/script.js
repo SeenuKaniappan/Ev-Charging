@@ -609,9 +609,9 @@ function validate(v) {
   const formVehicle = getVehicle(v.vehicleId) || selectedVehicle();
   if (!formVehicle || !isFinite(Number(formVehicle.batteryKwh)) || Number(formVehicle.batteryKwh) <= 0) return 'Battery capacity for the selected vehicle must be more than 0 kWh.';
   const tariff = tariffFor(v.location);
-  if (!isFinite(tariff) || tariff < 0) return 'Tariff in Settings must be 0 or more.';
-  if (v.odometerKm != null && (!isFinite(v.odometerKm) || v.odometerKm < 0)) return 'Odometer must be 0 or more.';
-  if (v.unitsOverride != null && (!isFinite(v.unitsOverride) || v.unitsOverride <= 0)) return 'Actual units must be more than 0, or leave it blank.';
+  if (!isFinite(tariff) || tariff < 0) return 'Electricity rate in Settings must be 0 or more.';
+  if (v.odometerKm != null && (!isFinite(v.odometerKm) || v.odometerKm < 0)) return 'Vehicle kilometre reading (odometer) must be 0 or more.';
+  if (v.unitsOverride != null && (!isFinite(v.unitsOverride) || v.unitsOverride <= 0)) return 'Actual units from meter must be more than 0, or leave it blank.';
   if (v.totalCostOverride != null && (!isFinite(v.totalCostOverride) || v.totalCostOverride < 0)) return 'Total cost paid must be 0 or more, or leave it blank.';
   return null;
 }
@@ -685,7 +685,7 @@ function updatePreview() {
     return;
   }
   if (v.endSoc <= v.startSoc) {
-    box.textContent = 'End battery % must be more than start battery %.';
+    box.textContent = 'End battery level (%) must be more than start battery level (%).';
     return;
   }
   const pv = getVehicle(v.vehicleId) || selectedVehicle();
@@ -694,7 +694,7 @@ function updatePreview() {
   const dur = durationMinutes(v.startTime, v.endTime);
   box.textContent = (pv ? vehicleIcon(pv.type) + ' ' + pv.name + ' · ' : '') + '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
     ' · Electricity ' + (c.consumedEstimated ? 'used (estimated) ' : 'used (actual) ') +
-    fmtNum(c.consumedKwh) + ' kWh · ' + fmtMoney(c.cost) +
+    fmtNum(c.consumedKwh) + ' kWh · ' + (v.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
     (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
     (dur != null ? ' · ' + fmtDuration(dur) : '');
@@ -1059,8 +1059,8 @@ function renderSummary() {
       t.km.toLocaleString('en-IN') + ' km. Petrol estimate ₹' + fmtNum(ps.price) + '/litre at ' + fmtNum(ps.mileage) + ' km/litre = ₹' +
       Math.round(petrolCost).toLocaleString('en-IN') + ' vs your EV cost ' + fmtMoney(t.costForKm) + ' for those km.';
   } else {
-    $('savingsValue').textContent = 'Add odometer readings';
-    $('savingsNote').textContent = 'Add odometer km in charging entries to see your estimated petrol savings here.';
+    $('savingsValue').textContent = 'Add kilometre readings';
+    $('savingsNote').textContent = 'Add vehicle kilometre readings in charging entries to see your estimated petrol savings here.';
   }
   const yt = yearTotals(viewYear);
   if ($('reportYearTotal')) $('reportYearTotal').textContent =
@@ -1157,7 +1157,7 @@ function renderHistory() {
       : 'actual units from bill/meter');
     if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType + ' charger');
     if (costPerPercent != null) extraBits.push(fmtMoney(costPerPercent) + ' per %');
-    if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid' : 'tariff ' + fmtMoney(s.tariffUsed) + '/unit');
+    if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid amount' : 'estimated cost at electricity rate ' + fmtMoney(s.tariffUsed) + '/unit');
     if (prov && prov !== startPlace) extraBits.push(esc(prov));
     if (isFinite(Number(s.latitude)) && isFinite(Number(s.longitude)) &&
         Math.abs(Number(s.latitude)) <= 90 && Math.abs(Number(s.longitude)) <= 180 &&
@@ -1168,7 +1168,7 @@ function renderHistory() {
       extraBits.push('📍 ' + esc(s.locationName));
     }
     if (s.odometerKm != null && s.odometerKm !== '' && isFinite(Number(s.odometerKm))) {
-      extraBits.push('Odometer ' + Number(s.odometerKm).toLocaleString('en-IN') + ' km');
+      extraBits.push('Vehicle reading ' + Number(s.odometerKm).toLocaleString('en-IN') + ' km');
     }
     const os = odoMap[s.id];
     if (os) extraBits.push(os.kmDriven.toLocaleString('en-IN') + ' km since last charge' +
@@ -1191,9 +1191,9 @@ function renderHistory() {
           '<span>' + finishSub + '</span></div>' +
       '</div>' +
       '<div class="session-stats">' +
-        '<div class="session-stat"><small>COST</small><strong>' +
+        '<div class="session-stat"><small>' + (s.totalCostOverride != null ? 'ACTUAL PAID' : 'EST. COST') + '</small><strong>' +
           (finished && isFinite(s.costInr) ? fmtMoney(s.costInr) : '—') + '</strong></div>' +
-        '<div class="session-stat"><small>USED kWh</small><strong>' +
+        '<div class="session-stat"><small>' + (energy.consumedEstimated ? 'USED kWh (EST.)' : 'USED kWh (ACTUAL)') + '</small><strong>' +
           (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + (energy.consumedEstimated ? ' est.' : '') : '—') + '</strong></div>' +
         '<div class="session-stat"><small>RATE</small><strong>' +
           (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/kWh' : '—') + '</strong></div>' +
@@ -1482,7 +1482,7 @@ $('sessionForm').addEventListener('submit', (e) => {
     resetForm();
     renderAll();
     showHomeMessage(finished
-      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + fmtMoney(s.costInr) + '.'
+      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) + '.'
       : '✅ Charging started. Finish it later from the panel below.' +
         (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : ''));
     showScreen('home');
@@ -1785,7 +1785,7 @@ $('settingsForm').addEventListener('submit', (e) => {
   const petrolPrice = $('petrolPriceInr') ? Number($('petrolPriceInr').value) : 105;
   const petrolMileage = $('petrolMileageKmL') ? Number($('petrolMileageKmL').value) : 15;
   if (!isFinite(battery) || battery <= 0) { $('settingsMessage').textContent = 'Battery capacity must be more than 0 kWh.'; return; }
-  if (!isFinite(homeT) || homeT < 0 || !isFinite(outsideT) || outsideT < 0) { $('settingsMessage').textContent = 'Tariffs must be 0 or more.'; return; }
+  if (!isFinite(homeT) || homeT < 0 || !isFinite(outsideT) || outsideT < 0) { $('settingsMessage').textContent = 'Electricity rates must be 0 or more.'; return; }
   if (!isFinite(lossAc) || lossAc < 0 || lossAc > 50 || !isFinite(lossDc) || lossDc < 0 || lossDc > 50) { $('settingsMessage').textContent = 'Charging loss must be between 0% and 50%.'; return; }
   if (!isFinite(petrolPrice) || petrolPrice <= 0 || !isFinite(petrolMileage) || petrolMileage <= 0) { $('settingsMessage').textContent = 'Petrol price and mileage must be more than 0.'; return; }
   const customName = $('customCarName').value.trim();
@@ -2689,7 +2689,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.15';
+const APP_VERSION = '3.16';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
@@ -2849,7 +2849,7 @@ function renderPremiumReports() {
   const box = $('premiumReports');
   const done = filteredByVehicle(sessions.filter((s) => s.costInr != null && sessionEnergy(s).consumedKwh > 0));
   if (!done.length) {
-    box.innerHTML = 'Add charging sessions and your <strong>provider-wise report</strong> and ' +
+    box.innerHTML = 'Add charging sessions and your <strong>charging-company report</strong> and ' +
       '<strong>Home vs Outside comparison</strong> will appear here from your own data.';
     return;
   }
@@ -2877,7 +2877,7 @@ function renderPremiumReports() {
       v.count + ' sessions · ' + fmtMoney(v.perKwh) + '/kWh'
     : label + ': no sessions yet';
   box.innerHTML =
-    '<strong>🏷️ Provider-wise cost</strong> (cheapest first)<ul>' +
+    '<strong>🏷️ Charging-company cost</strong> (cheapest first)' + (done.some((x) => sessionEnergy(x).consumedEstimated) ? ' · units include estimated values where meter units were not entered' : '') + '<ul>' +
     providers.map((p) => '<li>' + esc(p.name) + ' — <strong>' + fmtMoney(p.perKwh) + '/kWh</strong> · ' +
       fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' kWh used · ' + p.count + ' sessions</li>').join('') +
     '</ul><strong>🏠 Home vs Outside</strong><br>' + line('Home', home) + '<br>' + line('Outside', outside);
@@ -2992,7 +2992,7 @@ function buildSessionsCsv(rows) {
     'Note', 'Session ID', 'Updated At',
     'Battery Energy Added (kWh)', 'Electricity Consumed (kWh)',
     'Consumed Is Estimated', 'Battery Capacity Snapshot (kWh)',
-    'Vehicle Snapshot', 'Charging Loss %'
+    'Vehicle Snapshot', 'Charging Loss %', 'Units Source', 'Cost Source'
   ];
   const odoMap = odometerStats();
   const chrono = rows.slice().sort((a, b) =>
@@ -3036,7 +3036,9 @@ function buildSessionsCsv(rows) {
       finished ? (sessionEnergy(s).consumedEstimated ? 'Yes' : 'No') : '',
       s.batteryKwhSnapshot != null ? s.batteryKwhSnapshot : '',
       s.vehicleNameSnapshot || sessionVehicleName(s),
-      s.chargingLossPct != null ? s.chargingLossPct : ''
+      s.chargingLossPct != null ? s.chargingLossPct : '',
+      finished ? (sessionEnergy(s).consumedEstimated ? 'Estimated' : 'Actual meter/bill') : '',
+      finished ? (s.totalCostOverride != null ? 'Actual paid' : 'Estimated') : ''
     ].map(csvCell).join(','));
   });
   // BOM so Excel shows special characters correctly; CRLF line endings.
@@ -3386,7 +3388,7 @@ function confirmRestore() {
   msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' records added, ' +
     plan.duplicateCount + ' duplicates skipped' +
     (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
-    (restoreSettings ? ' Vehicle and tariff settings restored from backup.' : ' Your vehicle and tariff settings were kept.') +
+    (restoreSettings ? ' Vehicle and electricity-rate settings restored from backup.' : ' Your vehicle and electricity-rate settings were kept.') +
     (saved ? '' : ' Note: this phone/browser is not allowing permanent saving, so install the app / add it to Home Screen.');
 }
 $('backupBtn').addEventListener('click', backupMyData);
@@ -3457,7 +3459,7 @@ function renderDriveSync() {
       (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : '');
     return;
   }
-  status.textContent = 'Connected ✅ Auto sync is ON.' +
+  status.textContent = 'Connected ✅ Automatic Google Drive backup is ON.' +
     (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : ' First sync will happen now.');
 }
 function setDriveStatus(text) { driveStatusOverride = text || ''; renderDriveSync(); }
