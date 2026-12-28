@@ -305,7 +305,7 @@
         <tr><th scope="row">Charging reminder</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Scan receipt or screenshot</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">CSV export — opens in Excel &amp; Google Sheets</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
-        <tr><th scope="row">Automatic Google Drive backup <span class="feat-tag soon">Setup needed</span><br><small>Works after developer setup is completed</small></th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included after setup">✓</span></td></tr>
+        <tr><th scope="row">Automatic Google Drive backup<br><small>Connect once and choose your Google account</small></th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">No ads in this app version</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         </tbody>
       </table>
@@ -366,7 +366,7 @@
   <section class="card export-card" id="driveSyncCard">
     <h2>🔄 Automatic Google Drive backup <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint">⭐ Premium feature — free to test in this test version.</p>
-    <p class="hint">Setup needed first: this works only after the developer completes Google OAuth setup (Advanced setup below). After setup and connecting your Google account once, every charging session you save, edit or delete will update automatically in your own Google Drive (file: <strong>EV-Charging-Log-AutoSync.csv</strong>). Until setup is complete, use manual CSV export / Backup below — they work now.</p>
+    <p class="hint">Connect once and choose your Google account. Every charging session you save, edit or delete will then update automatically in your own Google Drive (file: <strong>EV-Charging-Log-AutoSync.csv</strong>). The app can access only the file it creates for this backup — not your other Drive files.</p>
     <p id="driveSyncStatus" class="message" role="status">Not connected.</p>
     <div class="actions drive-sync-actions">
       <button type="button" id="driveConnectBtn" class="primary">Connect Google Drive</button>
@@ -374,12 +374,12 @@
       <button type="button" id="driveDisconnectBtn" class="secondary hidden">Disconnect</button>
     </div>
     <details id="driveSetupDetails" class="drive-setup">
-      <summary>Advanced developer setup (Google Client ID)</summary>
-      <p class="hint">Auto sync needs a Google Client ID from the app developer (one-time setup in Google Cloud). Paste it here and tap Save. Without it, Connect cannot work — manual Export below still works.</p>
-      <label>Google OAuth Client ID
-        <input type="text" id="driveClientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+      <summary>Advanced (optional developer override)</summary>
+      <p class="hint">Normal users do not need this. The app already includes its Google Client ID. Developers may paste a different Client ID here to override it; leave this blank to use the built-in one.</p>
+      <label>Custom Google OAuth Client ID (optional)
+        <input type="text" id="driveClientId" placeholder="Leave blank to use built-in Client ID" autocomplete="off" spellcheck="false">
       </label>
-      <button type="button" id="driveClientIdSaveBtn" class="secondary">Save Client ID</button>
+      <button type="button" id="driveClientIdSaveBtn" class="secondary">Save override</button>
       <p id="driveSetupMessage" class="message" role="status"></p>
     </details>
   </section>
@@ -572,7 +572,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.20</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.21</span></p>
     <p class="hint"><a href="https://seenukaniappan.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

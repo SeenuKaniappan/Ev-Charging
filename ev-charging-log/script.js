@@ -2791,7 +2791,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.20';
+const APP_VERSION = '3.21';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3542,18 +3542,26 @@ renderBackupStatus();
 showRecoveryBannerIfNeeded();
 
 
-// ---- v2.2: Auto Sync to Google Drive (GIS token client, drive.file scope) ----
+// ---- Auto Sync to Google Drive (GIS token client, drive.file scope) ----
 // One CSV file in the USER'S OWN Drive, updated after every session change.
-// Needs a Google OAuth Client ID (Advanced setup) — none is hardcoded.
+// v3.21: built-in Web Client ID (project ev-charging-log-support, External /
+// In production, drive.file only) so normal users just tap Connect and
+// choose their Google account. A saved custom clientId (Advanced override)
+// still takes precedence; empty means use the built-in default.
 // Manual Export above remains available with no sign-in at all.
 const DRIVE_SYNC_KEY = 'evChargingLog.driveAutoSync.v2';
 const DRIVE_SYNC_FILENAME = 'EV-Charging-Log-AutoSync.csv';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DEFAULT_DRIVE_CLIENT_ID = '328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.apps.googleusercontent.com';
+function effectiveDriveClientId() {
+  const custom = (driveSyncState && typeof driveSyncState.clientId === 'string') ? driveSyncState.clientId.trim() : '';
+  return custom || DEFAULT_DRIVE_CLIENT_ID;
+}
 let driveSyncState = load(DRIVE_SYNC_KEY, {});
 if (!driveSyncState || typeof driveSyncState !== 'object' || Array.isArray(driveSyncState)) driveSyncState = {};
 driveSyncState = {
   clientId: typeof driveSyncState.clientId === 'string' ? driveSyncState.clientId.slice(0, 200) : '',
-  connected: driveSyncState.connected === true && typeof driveSyncState.clientId === 'string' && !!driveSyncState.clientId,
+  connected: driveSyncState.connected === true,
   fileId: typeof driveSyncState.fileId === 'string' ? driveSyncState.fileId.slice(0, 200) : '',
   lastSyncedAt: isFinite(Number(driveSyncState.lastSyncedAt)) && Number(driveSyncState.lastSyncedAt) > 0
     ? Number(driveSyncState.lastSyncedAt) : 0,
@@ -3587,9 +3595,7 @@ function renderDriveSync() {
   }
   if (driveStatusOverride) { status.textContent = driveStatusOverride; return; }
   if (!connected) {
-    status.textContent = driveSyncState.clientId
-      ? 'Not connected. Tap Connect Google Drive and choose your Google account.'
-      : 'Not connected. Setup needed first: add the Google Client ID in Advanced setup below.';
+    status.textContent = 'Not connected. Tap Connect Google Drive and choose your Google account.';
     return;
   }
   if (driveSyncInFlight) { status.textContent = 'Syncing to your Google Drive…'; return; }
@@ -3624,14 +3630,15 @@ function requestDriveToken(interactive) {
     if (!window.google || !google.accounts || !google.accounts.oauth2) {
       reject(new Error('gis_unavailable')); return;
     }
-    if (!driveTokenClient || driveTokenClientFor !== driveSyncState.clientId) {
+    const clientId = effectiveDriveClientId();
+    if (!driveTokenClient || driveTokenClientFor !== clientId) {
       driveTokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: driveSyncState.clientId,
+        client_id: clientId,
         scope: DRIVE_SCOPE,
         callback: () => {},
         error_callback: () => {}
       });
-      driveTokenClientFor = driveSyncState.clientId;
+      driveTokenClientFor = clientId;
     }
     driveTokenClient.callback = (resp) => {
       if (resp && resp.access_token) {
@@ -3707,7 +3714,7 @@ async function uploadDriveSyncCsv(csv) {
 }
 
 async function runDriveAutoSync() {
-  if (!driveSyncState.connected || !driveSyncState.clientId) return;
+  if (!driveSyncState.connected || !effectiveDriveClientId()) return;
   if (driveSyncInFlight) { driveSyncQueuedAgain = true; return; }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     driveSyncState.pendingSync = true; saveDriveSyncState(); renderDriveSync(); return;
@@ -3739,7 +3746,7 @@ async function runDriveAutoSync() {
 }
 
 function scheduleDriveAutoSync() {
-  if (!driveSyncState.connected || !driveSyncState.clientId) return;
+  if (!driveSyncState.connected || !effectiveDriveClientId()) return;
   driveSyncState.pendingSync = true;
   saveDriveSyncState();
   renderDriveSync();
@@ -3748,11 +3755,6 @@ function scheduleDriveAutoSync() {
 }
 
 async function connectDriveSync() {
-  if (!driveSyncState.clientId) {
-    $('driveSetupDetails').open = true;
-    setDriveStatus('Setup needed first: the developer must add a Google Client ID in Advanced setup below. Then tap Connect. Manual Export below works without any setup.');
-    return;
-  }
   setDriveStatus('Opening Google sign-in… choose your Google account and allow Drive access.');
   try {
     await requestDriveToken(true);
@@ -3766,7 +3768,7 @@ async function connectDriveSync() {
     const msg = String((err && err.message) || err || '');
     setDriveStatus(window.AndroidExport || /useragent|disallowed/i.test(msg)
       ? 'Google sign-in could not open in this Android test app (Google blocks sign-in inside test WebViews). Auto sync will work in the published app / web version. Manual Export below still works.'
-      : 'Google sign-in did not complete (' + msg + '). Check internet and the Client ID setup, then try Connect again. Manual Export below still works.');
+      : 'Google sign-in did not complete (' + msg + '). Check internet, then try Connect again. Manual Export below still works.');
   }
 }
 
@@ -3807,17 +3809,17 @@ $('driveClientIdSaveBtn').addEventListener('click', () => {
   driveStatusOverride = '';
   saveDriveSyncState();
   $('driveSetupMessage').textContent = !value
-    ? 'Client ID cleared.'
+    ? 'Override cleared. The built-in Client ID will be used. Tap Connect Google Drive above.'
     : (value.indexOf('.apps.googleusercontent.com') === -1
         ? 'Saved, but this does not look like a Google Client ID (it usually ends with .apps.googleusercontent.com). Please check it.'
-        : 'Client ID saved ✅ Now tap Connect Google Drive above.');
+        : 'Custom Client ID saved ✅ Now tap Connect Google Drive above.');
   renderDriveSync();
 });
 window.addEventListener('online', () => {
   if (driveSyncState.connected && driveSyncState.pendingSync) runDriveAutoSync();
 });
 renderDriveSync();
-if (driveSyncState.connected && driveSyncState.pendingSync && driveSyncState.clientId) {
+if (driveSyncState.connected && driveSyncState.pendingSync && effectiveDriveClientId()) {
   setTimeout(runDriveAutoSync, 1500);
 }
 
