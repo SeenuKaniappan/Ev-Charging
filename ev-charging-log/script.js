@@ -458,6 +458,21 @@ function saveAll() {
   else b = false;
   return a && b;
 }
+const SAVE_FAIL_MSG = '⚠️ Not saved permanently on this phone/browser. Your change is shown now but may be lost after closing. Please use Backup & Restore / Export now, and check storage/private mode.';
+function warnSaveFailure() {
+  try {
+    let banner = document.getElementById('saveFailureBanner');
+    if (!banner) {
+      banner = document.createElement('section');
+      banner.id = 'saveFailureBanner'; banner.className = 'recovery-banner'; banner.setAttribute('role','alert');
+      const main = document.querySelector('main') || document.body;
+      main.insertBefore(banner, main.firstChild);
+    }
+    banner.textContent = SAVE_FAIL_MSG;
+  } catch (e) {}
+  return false;
+}
+function saveAllOrWarn() { const ok = saveAll(); if (!ok) warnSaveFailure(); return ok; }
 function round2(n) { return Math.round(n * 100) / 100; }
 function fmtMoney(n) {
   const v = round2(n);
@@ -605,8 +620,17 @@ function readForm() {
     vehicleId: formVehicleId || settings.selectedVehicleId
   };
 }
+function todayLocalStr() { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function newSessionId() {
+  let id;
+  do {
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('s-'+Date.now()+'-'+Math.random().toString(36).slice(2,10));
+  } while (sessions.some((x)=>String(x.id)===String(id)));
+  return id;
+}
 function validate(v) {
   if (!v.date || !isValidDateStr(v.date)) return 'Please choose a valid date.';
+  if (v.date > todayLocalStr()) return 'Charging date cannot be in the future. Please choose today or an earlier date.';
   if (!v.startTime || !isValidTimeStr(v.startTime)) return 'Please enter a valid start time.';
   if (v.endTime && !isValidTimeStr(v.endTime)) return 'Please enter a valid end time.';
   if (v.startSoc == null || !isFinite(v.startSoc) || v.startSoc < 0 || v.startSoc > 100) return 'Start battery % must be a number between 0 and 100.';
@@ -650,7 +674,7 @@ function buildSession(v, existing) {
     v.unitsOverride, v.totalCostOverride,
     { batteryKwh: capacity, lossPct: lossPct, chargeType: v.chargeType }) : null;
   return {
-    id: existing ? existing.id : Date.now(),
+    id: existing ? existing.id : newSessionId(),
     date: v.date,
     startTime: v.startTime,
     endTime: v.endTime,
@@ -772,12 +796,13 @@ function renderFinish() {
       );
       updated.id = s.id;
       sessions = sessions.map((x) => (String(x.id) === id ? updated : x));
-      saveAll();
+      const savedOk1 = saveAllOrWarn();
       scheduleDriveAutoSync();
       renderAll();
       cancelReminder(s.id);
       showHomeMessage('✅ Session finished: +' + (endSoc - s.startSoc) + '% · ' +
         fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.');
+      if (!savedOk1) showHomeMessage(SAVE_FAIL_MSG);
     });
   });
   panel.querySelectorAll('.finish-snooze-btn').forEach((btn) => {
@@ -1344,9 +1369,10 @@ function renderHistory() {
       sessions = sessions.filter((x) => String(x.id) !== id);
       cancelReminder(id);
       if (String(editingId) === id) cancelEdit();
-      saveAll();
+      const savedOk2 = saveAllOrWarn();
       scheduleDriveAutoSync();
       renderAll();
+      if (!savedOk2) showHomeMessage(SAVE_FAIL_MSG);
     });
   });
 }
@@ -1539,11 +1565,11 @@ $('sessionForm').addEventListener('submit', (e) => {
         createReminder(updated, reminderChoice.durationMin);
       }
     }
-    saveAll();
+    const savedOk3 = saveAllOrWarn();
     scheduleDriveAutoSync();
     cancelEdit();
     renderAll();
-    showHomeMessage('✅ Session updated.');
+    showHomeMessage(savedOk3 ? '✅ Session updated.' : SAVE_FAIL_MSG);
     showScreen('home');
   } else {
     const s = buildSession(v, null);
@@ -1552,15 +1578,15 @@ $('sessionForm').addEventListener('submit', (e) => {
     if (s.endSoc == null && reminderChoice.enabled && reminderChoice.durationMin) {
       createdReminder = createReminder(s, reminderChoice.durationMin);
     }
-    saveAll();
+    const savedOk4 = saveAllOrWarn();
     scheduleDriveAutoSync();
     const finished = s.endSoc != null;
     resetForm();
     renderAll();
-    showHomeMessage(finished
+    showHomeMessage(!savedOk4 ? SAVE_FAIL_MSG : (finished
       ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) + '.'
       : '✅ Charging started. Finish it later from the panel below.' +
-        (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : ''));
+        (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '')));
     showScreen('home');
   }
 });
@@ -1805,10 +1831,10 @@ function fillSettings() {
           $('batteryKwh').value = settings.batteryKwh;
         }
         updateSelectedVehicleFromLegacy();
-        saveAll();
+        const savedOk5 = saveAllOrWarn();
         syncCarFields();
         renderAll();
-        $('settingsMessage').textContent = 'Vehicle saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
+        $('settingsMessage').textContent = !savedOk5 ? SAVE_FAIL_MSG : 'Vehicle saved: ' + settings.carName + ' · ' + fmtNum(Number(settings.batteryKwh)) + ' kWh.';
       });
   }
   $('batteryKwh').value = settings.batteryKwh;
@@ -1839,7 +1865,7 @@ $('customCarName').addEventListener('input', () => {
   settings.customCarName = $('customCarName').value.trim();
   settings.carName = settings.customCarName || 'Custom / Other';
   updateSelectedVehicleFromLegacy();
-  saveAll();
+  const savedOk6 = saveAllOrWarn();
   renderCarLine();
   try { renderVehicleList(); syncVehicleChips(); } catch (e) {}
 });
@@ -1852,10 +1878,10 @@ $('batteryKwh').addEventListener('change', () => {
     settings.carModel = CUSTOM_MODEL;
     settings.batteryKwh = typed;
     updateSelectedVehicleFromLegacy();
-    saveAll();
+    const savedOk7 = saveAllOrWarn();
     syncCarFields();
     try { renderVehicleList(); syncVehicleChips(); updatePreview(); } catch (e) {}
-    $('settingsMessage').textContent = 'Battery size changed, so this is now a Custom vehicle. You can edit the vehicle name above.';
+    $('settingsMessage').textContent = !savedOk7 ? SAVE_FAIL_MSG : 'Battery size changed, so this is now a Custom vehicle. You can edit the vehicle name above.';
   }
 });
 $('settingsForm').addEventListener('submit', (e) => {
@@ -1908,9 +1934,9 @@ $('settingsForm').addEventListener('submit', (e) => {
   // if it equals today's default, until the user clears the field).
   selectedVehicle().petrolMileageKmL = petrolVehicleMileage;
   syncCarFields();
-  saveAll();
+  const savedOk8 = saveAllOrWarn();
   scheduleDriveAutoSync();
-  $('settingsMessage').textContent = 'Settings saved. Already-saved sessions keep their original cost.';
+  $('settingsMessage').textContent = !savedOk8 ? SAVE_FAIL_MSG : 'Settings saved. Already-saved sessions keep their original cost.';
   updatePreview();
   renderAll();
 });
@@ -2194,6 +2220,10 @@ function parseReceiptText(text) {
   else if (/\bac\b/.test(lower)) out.chargeType = 'AC';
   return out;
 }
+const CDN_SRI = {
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js': '',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js': 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='
+};
 function loadScriptOnce(src) {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector('script[src="' + src + '"]');
@@ -2204,6 +2234,8 @@ function loadScriptOnce(src) {
     }
     const el = document.createElement('script');
     el.src = src;
+    if (CDN_SRI[src]) { el.integrity = CDN_SRI[src]; el.crossOrigin = 'anonymous'; }
+    el.referrerPolicy = 'no-referrer';
     el.onload = () => { el.dataset.loaded = '1'; resolve(); };
     el.onerror = reject;
     document.head.appendChild(el);
@@ -2219,11 +2251,15 @@ $('scanFile').addEventListener('change', async () => {
     msg.textContent = 'Scan needs internet. Please enter manually.';
     return;
   }
+  if (!/^image\//.test(file.type || '')) { msg.textContent = 'Please choose an image photo of the receipt.'; return; }
+  if (file.size > 12 * 1024 * 1024) { msg.textContent = 'Receipt photo is too large (over 12 MB). Please choose a smaller photo or enter manually.'; return; }
   msg.textContent = 'Reading receipt… please wait.';
   try {
-    await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+    await Promise.race([loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('ocr timeout')), 30000))]);
     if (typeof Tesseract === 'undefined') throw new Error('ocr unavailable');
-    const result = await Tesseract.recognize(file, 'eng');
+    const result = await Promise.race([Tesseract.recognize(file, 'eng'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('ocr timeout')), 60000))]);
     const text = result && result.data ? result.data.text : '';
     const parsed = parseReceiptText(text);
     if (parsed.units == null && parsed.totalCost == null && !parsed.provider) {
@@ -2245,7 +2281,9 @@ $('scanFile').addEventListener('change', async () => {
     updatePreview();
     msg.textContent = 'Receipt read. Please check units, cost and provider, then tap Save.';
   } catch (e) {
-    msg.textContent = 'Scan needs internet. Please enter manually.';
+    msg.textContent = (e && /timeout/.test(e.message || ''))
+      ? 'Receipt scan took too long. Please try a clearer/smaller photo or enter manually.'
+      : 'Scan could not load/read the receipt. Check internet and photo clarity, or enter manually.';
   }
 });
 
@@ -2288,7 +2326,7 @@ $('mapBtn').addEventListener('click', async () => {
     if (!document.querySelector('link[data-leaflet]')) {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; link.integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='; link.crossOrigin='anonymous';
       link.dataset.leaflet = '1';
       document.head.appendChild(link);
     }
@@ -2618,7 +2656,7 @@ async function renderStationMap(shown) {
     if (!document.querySelector('link[data-leaflet]')) {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; link.integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='; link.crossOrigin='anonymous';
       link.dataset.leaflet = '1';
       document.head.appendChild(link);
     }
@@ -2768,7 +2806,7 @@ resetForm();
 // Settings + Support live on the Settings screen.
 $('settingsBtn').addEventListener('click', () => { fillSettings(); showScreen('settings'); });
 
-if (migratedVehicleData && !isFirstRun) { try { saveAll(); } catch (e) {} }
+if (migratedVehicleData && !isFirstRun) { try { saveAllOrWarn(); } catch (e) {} }
 fillSettings();
 pruneReminders();
 reminders.forEach((r) => { if (r.status === 'scheduled' && r.fireAt > Date.now()) nativeReminderSchedule(r); });
@@ -2791,7 +2829,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.22';
+const APP_VERSION = '3.23';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3519,7 +3557,7 @@ function confirmRestore() {
     }
   });
   storageSet(LOCATIONS_KEY, JSON.stringify(savedLocations));
-  const saved = saveAll();
+  const saved = saveAllOrWarn();
   clearRestorePreview();
   try { fillSettings(); } catch (e) {}
   renderAll();
@@ -3528,7 +3566,7 @@ function confirmRestore() {
     plan.duplicateCount + ' duplicates skipped' +
     (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
     (restoreSettings ? ' Vehicle and electricity-rate settings restored from backup.' : ' Your vehicle and electricity-rate settings were kept.') +
-    (saved ? '' : ' Note: this phone/browser is not allowing permanent saving, so install the app / add it to Home Screen.');
+    (saved ? '' : ' ' + SAVE_FAIL_MSG);
 }
 $('backupBtn').addEventListener('click', backupMyData);
 $('restoreBtn').addEventListener('click', () => $('restoreFile').click());
@@ -3551,6 +3589,10 @@ showRecoveryBannerIfNeeded();
 // Manual Export above remains available with no sign-in at all.
 const DRIVE_SYNC_KEY = 'evChargingLog.driveAutoSync.v2';
 const DRIVE_SYNC_FILENAME = 'EV-Charging-Log-AutoSync.csv';
+const HOSTED_APP_URL = 'https://evcharginglog.github.io/Ev-Charging/ev-charging-log/';
+function isAndroidWebViewFileOrigin() {
+  return location.protocol === 'file:' || !!window.AndroidExport || !!window.AndroidBilling || !!window.AndroidReminder;
+}
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DEFAULT_DRIVE_CLIENT_ID = '328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.apps.googleusercontent.com';
 function effectiveDriveClientId() {
@@ -3587,6 +3629,11 @@ function renderDriveSync() {
   const status = $('driveSyncStatus');
   if (!status) return;
   const connected = !!driveSyncState.connected;
+  if (isAndroidWebViewFileOrigin() && !connected) {
+    $('driveConnectBtn').textContent = 'Open web version for Drive sync';
+  } else {
+    $('driveConnectBtn').textContent = 'Connect Google Drive';
+  }
   $('driveConnectBtn').classList.toggle('hidden', connected);
   $('driveSyncNowBtn').classList.toggle('hidden', !connected);
   $('driveDisconnectBtn').classList.toggle('hidden', !connected);
@@ -3594,6 +3641,10 @@ function renderDriveSync() {
     $('driveClientId').value = driveSyncState.clientId || '';
   }
   if (driveStatusOverride) { status.textContent = driveStatusOverride; return; }
+  if (isAndroidWebViewFileOrigin() && !connected) {
+    status.textContent = 'Google Drive auto sync is not available inside this Android app yet because Google blocks sign-in in embedded WebViews. Use Manual Export below, or open the web version to connect Drive. Your phone data here does not automatically transfer to the web version; use Backup & Restore to move it.';
+    return;
+  }
   if (!connected) {
     status.textContent = 'Not connected. Tap Connect Google Drive and choose your Google account.';
     return;
@@ -3714,6 +3765,7 @@ async function uploadDriveSyncCsv(csv) {
 }
 
 async function runDriveAutoSync() {
+  if (isAndroidWebViewFileOrigin()) { driveSyncState.pendingSync = true; saveDriveSyncState(); renderDriveSync(); return; }
   if (!driveSyncState.connected || !effectiveDriveClientId()) return;
   if (driveSyncInFlight) { driveSyncQueuedAgain = true; return; }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -3733,7 +3785,7 @@ async function runDriveAutoSync() {
     const msg = String((err && err.message) || err || '');
     if (/popup|useragent|disallowed|gis_|token|interaction|access_denied/i.test(msg)) {
       driveStatusOverride = 'Connected, but Google sign-in needs attention. Tap Sync now to reconnect' +
-        (window.AndroidExport ? ' — in this Android test app Google sign-in may be blocked; it will work in the published app. Manual Export still works.' : '.');
+        (window.AndroidExport ? ' — Google sign-in is blocked inside this Android app. Manual Export still works; Drive auto sync is available in the web version.' : '.');
     }
   } finally {
     driveSyncInFlight = false;
@@ -3746,6 +3798,7 @@ async function runDriveAutoSync() {
 }
 
 function scheduleDriveAutoSync() {
+  if (isAndroidWebViewFileOrigin()) return;
   if (!driveSyncState.connected || !effectiveDriveClientId()) return;
   driveSyncState.pendingSync = true;
   saveDriveSyncState();
@@ -3755,6 +3808,7 @@ function scheduleDriveAutoSync() {
 }
 
 async function connectDriveSync() {
+  if (isAndroidWebViewFileOrigin()) { window.open(HOSTED_APP_URL, '_blank'); setDriveStatus('Opened web version for Drive sync. Use Backup & Restore if you need to move phone data there. Manual Export below still works in this Android app.'); return; }
   setDriveStatus('Opening Google sign-in… choose your Google account and allow Drive access.');
   try {
     await requestDriveToken(true);
@@ -3767,7 +3821,7 @@ async function connectDriveSync() {
   } catch (err) {
     const msg = String((err && err.message) || err || '');
     setDriveStatus(window.AndroidExport || /useragent|disallowed/i.test(msg)
-      ? 'Google sign-in could not open in this Android test app (Google blocks sign-in inside test WebViews). Auto sync will work in the published app / web version. Manual Export below still works.'
+      ? 'Google sign-in could not open inside this Android app (Google blocks sign-in in embedded WebViews). Drive auto sync is available in the web version; Manual Export below still works.'
       : 'Google sign-in did not complete (' + msg + '). Check internet, then try Connect again. Manual Export below still works.');
   }
 }
@@ -3919,10 +3973,10 @@ function selectVehicle(id) {
   settings.selectedVehicleId = v.id;
   formVehicleId = v.id;
   syncLegacyFromVehicle(v);
-  saveAll();
+  const savedOk9 = saveAllOrWarn();
   try { fillSettings(); } catch (e) {}
   renderAll();
-  $('vehicleListMessage').textContent = 'Selected vehicle: ' + v.name + ' · ' + fmtNum(Number(v.batteryKwh)) + ' kWh.';
+  $('vehicleListMessage').textContent = !savedOk9 ? SAVE_FAIL_MSG : 'Selected vehicle: ' + v.name + ' · ' + fmtNum(Number(v.batteryKwh)) + ' kWh.';
 }
 function setupVehiclePicker() {
   if (vehiclePicker) return vehiclePicker;
@@ -4003,11 +4057,11 @@ function deleteVehicle(id) {
     syncLegacyFromVehicle(target);
   }
   if (formVehicleId === id) formVehicleId = settings.selectedVehicleId;
-  saveAll();
+  const savedOk10 = saveAllOrWarn();
   scheduleDriveAutoSync();
   try { fillSettings(); } catch (e) {}
   renderAll();
-  msg.textContent = 'Vehicle deleted: ' + v.name + '.' +
+  msg.textContent = !savedOk10 ? SAVE_FAIL_MSG : 'Vehicle deleted: ' + v.name + '.' +
     (mine.length ? ' ' + mine.length + ' session' + (mine.length === 1 ? ' was' : 's were') + ' moved to ' + target.name + '.' : '');
 }
 if ($('addVehicleBtn')) $('addVehicleBtn').addEventListener('click', () => openVehicleForm(null));
@@ -4040,12 +4094,12 @@ if ($('vehicleForm')) $('vehicleForm').addEventListener('submit', (e) => {
     formVehicleId = savedVehicle.id;
     syncLegacyFromVehicle(savedVehicle);
   }
-  saveAll();
+  const savedOk11 = saveAllOrWarn();
   scheduleDriveAutoSync();
   closeVehicleForm();
   try { fillSettings(); } catch (e2) {}
   renderAll();
-  $('vehicleListMessage').textContent = 'Vehicle saved: ' + savedVehicle.name + ' · ' +
+  $('vehicleListMessage').textContent = !savedOk11 ? SAVE_FAIL_MSG : 'Vehicle saved: ' + savedVehicle.name + ' · ' +
     fmtNum(Number(savedVehicle.batteryKwh)) + ' kWh. Already-saved sessions keep their original numbers.';
 });
 function syncLocationChips() {
