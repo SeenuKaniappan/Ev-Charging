@@ -686,11 +686,30 @@ function buildSession(v, existing) {
   };
 }
 
+function odometerWarning(v) {
+  if (!v || v.odometerKm == null || !isFinite(Number(v.odometerKm)) || Number(v.odometerKm) <= 0) return '';
+  const vid = v.vehicleId || settings.selectedVehicleId;
+  let prev = null;
+  sessions.forEach((x) => {
+    if ((x.vehicleId || settings.selectedVehicleId) !== vid) return;
+    if (typeof editingId !== 'undefined' && editingId != null && String(x.id) === String(editingId)) return;
+    const o = x.odometerKm != null && x.odometerKm !== '' ? Number(x.odometerKm) : null;
+    if (o != null && o > 0 && (prev == null || o > prev)) prev = o;
+  });
+  if (prev == null) return '';
+  const cur = Number(v.odometerKm);
+  if (cur < prev) return ' ⚠️ Kilometre reading is lower than your last reading (' +
+    prev.toLocaleString('en-IN') + ' km) — please check for a typing mistake.';
+  if (cur - prev > 5000) return ' ⚠️ Kilometre reading jumped ' +
+    (cur - prev).toLocaleString('en-IN') + ' km from your last reading (' +
+    prev.toLocaleString('en-IN') + ' km) — please check for a typing mistake.';
+  return '';
+}
 function updatePreview() {
   const v = readForm();
   const box = $('preview');
   if (v.startSoc == null || v.endSoc == null || !isFinite(v.startSoc) || !isFinite(v.endSoc)) {
-    box.textContent = 'Still charging? Save with start details only, then finish it later.';
+    box.textContent = 'Still charging? Save with start details only, then finish it later.' + odometerWarning(v);
     return;
   }
   if (v.endSoc <= v.startSoc) {
@@ -706,7 +725,7 @@ function updatePreview() {
     fmtNum(c.consumedKwh) + ' kWh · ' + (v.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
     (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
-    (dur != null ? ' · ' + fmtDuration(dur) : '');
+    (dur != null ? ' · ' + fmtDuration(dur) : '') + odometerWarning(v);
 }
 
 function renderFinish() {
@@ -1097,7 +1116,9 @@ function renderSummary() {
     const byVeh = petrolSavingsByVehicle(vehicleFilter === 'all' ? monthRows
       : monthRows.filter((x) => (x.vehicleId || settings.selectedVehicleId) === vehicleFilter));
     const saved = byVeh.saved;
-    $('savingsValue').textContent = saved > 0 ? '₹' + Math.round(saved).toLocaleString('en-IN') + ' saved' : '—';
+    $('savingsValue').textContent = saved >= 0
+      ? '₹' + Math.round(saved).toLocaleString('en-IN') + ' saved'
+      : '₹' + Math.round(-saved).toLocaleString('en-IN') + ' more than petrol';
     $('savingsNote').textContent = 'Estimate for ' + monthName(viewYear, viewMonth) + ' (petrol ₹' +
       fmtNum(Number(settings.petrolPriceInr) || 105) + '/litre): ' +
       byVeh.parts.map((x) => x.vehicle.name + ' ' + x.km.toLocaleString('en-IN') + ' km at ' +
@@ -1114,7 +1135,11 @@ function renderSummary() {
     const ySave = petrolSavingsByVehicle(yearRows);
     $('reportYearTotal').textContent =
       fmtMoney(yt.cost) + ' · ' + fmtNum(yt.units) + ' kWh used · ' + yt.count + ' sessions (' + viewYear + ')' +
-      (ySave.km > 0 ? ' · est. saved vs petrol ₹' + Math.round(ySave.saved).toLocaleString('en-IN') : '');
+      (ySave.km > 0 ? ' · ' + (ySave.saved >= 0
+        ? 'est. saved vs petrol ₹' + Math.round(ySave.saved).toLocaleString('en-IN')
+        : 'est. ₹' + Math.round(-ySave.saved).toLocaleString('en-IN') + ' more than petrol') +
+        ' (vehicle-wise estimate, petrol ₹' + fmtNum(Number(settings.petrolPriceInr) || 105) +
+        '/litre; ' + ySave.parts.map((x) => x.vehicle.name + ' ' + fmtNum(x.mileage) + ' km/litre').join(', ') + ')' : '');
   }
   const breakdown = $('vehicleBreakdown');
   if (breakdown) {
@@ -1797,8 +1822,15 @@ function fillSettings() {
     settings.petrolCarMileageKmL != null ? settings.petrolCarMileageKmL : 15;
   if ($('petrolTwoWheelerMileageKmL')) $('petrolTwoWheelerMileageKmL').value =
     settings.petrolTwoWheelerMileageKmL != null ? settings.petrolTwoWheelerMileageKmL : 45;
-  if ($('petrolVehicleMileageKmL')) $('petrolVehicleMileageKmL').value =
-    petrolMileageForVehicle(selectedVehicle());
+  if ($('petrolVehicleMileageKmL')) {
+    // Blank = use type default (QA-317-01). Only an explicit per-vehicle
+    // override is shown/stored, so changing the type mileage applies.
+    const sv0 = selectedVehicle();
+    const override0 = sv0 && Number(sv0.petrolMileageKmL) > 0 ? Number(sv0.petrolMileageKmL) : null;
+    $('petrolVehicleMileageKmL').value = override0 != null ? override0 : '';
+    $('petrolVehicleMileageKmL').placeholder =
+      'Blank = type default (' + fmtNum(petrolMileageForVehicle(sv0)) + ' km/litre)';
+  }
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
   syncCarFields();
 }
@@ -1842,8 +1874,9 @@ $('settingsForm').addEventListener('submit', (e) => {
   const petrolMileage = $('petrolMileageKmL') ? Number($('petrolMileageKmL').value) : 15;
   const petrolTwoMileage = $('petrolTwoWheelerMileageKmL')
     ? Number($('petrolTwoWheelerMileageKmL').value) : 45;
-  const petrolVehicleMileage = $('petrolVehicleMileageKmL')
-    ? Number($('petrolVehicleMileageKmL').value) : null;
+  const petrolVehicleRaw = $('petrolVehicleMileageKmL')
+    ? String($('petrolVehicleMileageKmL').value).trim() : '';
+  const petrolVehicleMileage = petrolVehicleRaw === '' ? null : Number(petrolVehicleRaw);
   if (!isFinite(battery) || battery <= 0) { $('settingsMessage').textContent = 'Battery capacity must be more than 0 kWh.'; return; }
   if (!isFinite(homeT) || homeT < 0 || !isFinite(outsideT) || outsideT < 0) { $('settingsMessage').textContent = 'Electricity rates must be 0 or more.'; return; }
   if (!isFinite(lossAc) || lossAc < 0 || lossAc > 50 || !isFinite(lossDc) || lossDc < 0 || lossDc > 50) { $('settingsMessage').textContent = 'Charging loss must be between 0% and 50%.'; return; }
@@ -1870,13 +1903,10 @@ $('settingsForm').addEventListener('submit', (e) => {
     carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel
   });
   updateSelectedVehicleFromLegacy();
-  // Per-vehicle petrol mileage: store only when it differs from type default.
-  if (petrolVehicleMileage != null) {
-    const sv = selectedVehicle();
-    const typeDefault = (sv.type === 'scooter' || sv.type === 'bike')
-      ? petrolTwoMileage : petrolMileage;
-    sv.petrolMileageKmL = petrolVehicleMileage === typeDefault ? null : petrolVehicleMileage;
-  }
+  // Per-vehicle petrol mileage (QA-317-01): blank clears the override and
+  // uses the type default; a typed value is an explicit override (kept even
+  // if it equals today's default, until the user clears the field).
+  selectedVehicle().petrolMileageKmL = petrolVehicleMileage;
   syncCarFields();
   saveAll();
   scheduleDriveAutoSync();
@@ -2761,7 +2791,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.17';
+const APP_VERSION = '3.18';
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
@@ -3280,7 +3310,12 @@ function sanitizeBackupVehicles(data) {
     : (data.settings && Array.isArray(data.settings.vehicles) ? data.settings.vehicles : null);
   if (!rawList) return null; // old backup without vehicles
   const seen = new Set();
-  return rawList.map(sanitizeVehicleRecord).filter(Boolean).filter((v) => {
+  return rawList.map((raw) => {
+    const v = sanitizeVehicleRecord(raw);
+    // Legacy backup vehicle without a real ID: name matching allowed.
+    if (v && !v.id) v.legacyNoId = true;
+    return v;
+  }).filter(Boolean).filter((v) => {
     if (!v.id) v.id = 'vehicle-' + (seen.size + 1);
     if (seen.has(v.id)) return false;
     seen.add(v.id); return true;
@@ -3338,13 +3373,20 @@ function planRestore(backup) {
     : (backup.settings ? backup.settings.vehicles : null);
   if (backupVehicles && backupVehicles.length) {
     backupVehicles.forEach((bv) => {
+      // QA-317-02: ID match is primary. Name+model+type matching is only
+      // for legacy backups whose vehicle had no real ID, so two distinct
+      // same-name/same-model vehicles (twin cars) are never merged.
       let match = settings.vehicles.find((v) => v.id === bv.id) ||
-        settings.vehicles.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
-          v.model === bv.model && v.type === bv.type) ||
-        vehiclesToAdd.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
-          v.model === bv.model && v.type === bv.type);
+        vehiclesToAdd.find((v) => v.id === bv.id);
+      if (!match && bv.legacyNoId) {
+        match = settings.vehicles.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
+            v.model === bv.model && v.type === bv.type) ||
+          vehiclesToAdd.find((v) => v.name.toLowerCase() === bv.name.toLowerCase() &&
+            v.model === bv.model && v.type === bv.type);
+      }
       if (!match) {
         match = Object.assign({}, bv);
+        delete match.legacyNoId;
         if (settings.vehicles.some((v) => v.id === match.id) ||
             vehiclesToAdd.some((v) => v.id === match.id)) {
           match.id = 'vehicle-restored-' + Date.now() + '-' + vehiclesToAdd.length;
