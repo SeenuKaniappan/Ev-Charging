@@ -479,8 +479,14 @@
         <label>Petrol car mileage (km/litre)
           <input type="number" id="petrolMileageKmL" min="0" step="0.5" inputmode="decimal" required>
         </label>
+        <label>Petrol scooter / bike mileage (km/litre)
+          <input type="number" id="petrolTwoWheelerMileageKmL" min="0" step="0.5" inputmode="decimal" required>
+        </label>
+        <label>Petrol mileage for selected vehicle (km/litre)
+          <input type="number" id="petrolVehicleMileageKmL" min="0" step="0.5" inputmode="decimal" required>
+        </label>
       </div>
-      <p class="hint">Used only for the Savings vs petrol estimate. Default: ₹105/litre, 15 km/litre.</p>
+      <p class="hint">Used only for the Savings vs petrol estimate. Defaults: petrol ₹105/litre, car 15 km/litre, scooter/bike 45 km/litre. Each vehicle can have its own petrol mileage above; All-vehicles savings are added vehicle by vehicle.</p>
       <label>Meter reading (kWh, optional)
         <input type="number" id="meterReading" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
       </label>
