@@ -2791,7 +2791,8 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.18';
+const APP_VERSION = '3.19';
+if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
 // ---- Premium entitlement layer (v3.7, Priority 3 payment readiness) ----
