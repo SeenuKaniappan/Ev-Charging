@@ -1008,7 +1008,7 @@ window.__evReminderOpen = function (sessionId) {
   try { showScreen('home'); } catch (e) {}
   checkReminders();
   const panel = $('finishPanel');
-  if (panel) { try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+  if (panel) { try { if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
 };
 window.__evReminderSnoozed = function (sessionId, fireAt) {
   const r = reminderForSession(sessionId);
@@ -2791,7 +2791,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.19';
+const APP_VERSION = '3.20';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -2943,7 +2943,7 @@ function togglePanel(btn, panel, onOpen) {
   if (btn) btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
   if (opening) {
     if (onOpen) onOpen();
-    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   return opening;
 }
@@ -3843,6 +3843,14 @@ $('bellBtn').addEventListener('click', () => {
   showScreen('reports');
   const panel = $('premiumSection');
   if (panel.classList.contains('hidden')) togglePanel($('premiumBanner'), panel, renderPremiumReports);
+});
+const aboutCompareBtn = $('aboutCompareBtn');
+if (aboutCompareBtn) aboutCompareBtn.addEventListener('click', () => {
+  showScreen('reports');
+  const panel = $('premiumSection');
+  if (panel.classList.contains('hidden')) togglePanel($('premiumBanner'), panel, renderPremiumReports);
+  const cmp = $('freePremiumCompare');
+  if (cmp && cmp.scrollIntoView) setTimeout(() => cmp.scrollIntoView({ block: 'start' }), 60);
 });
 function syncVehicleChips() {
   ensureVehicles(settings);
