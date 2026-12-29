@@ -303,3 +303,29 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .trip-card-actions{display:flex;gap:10px;margin-top:16px}
 .trip-card-actions button{flex:1;padding:12px;border-radius:14px;font-weight:900;min-height:48px}
 @media (max-width:380px){.trip-stat-grid strong{font-size:18px}.trip-card-title strong{font-size:18px}}
+
+/* v3.36 Animated low battery warning (Seenu-approved design) */
+@keyframes lowBatterySlide{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes lowBatteryPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,90,110,.55)}50%{box-shadow:0 0 0 12px rgba(255,90,110,0)}}
+@keyframes lowBatteryShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+@keyframes lowBatteryFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.low-battery-card{background:linear-gradient(160deg,#3d141b,#2a0e13);border:1px solid #ff5a6e;
+  border-radius:20px;padding:15px;margin:12px 0;min-width:0;color:#ffeef0;
+  animation:lowBatterySlide .45s ease,lowBatteryPulse 1.6s ease-in-out infinite}
+.low-battery-head{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:900;overflow-wrap:anywhere}
+.low-battery-warn{display:inline-block;animation:lowBatteryShake .5s ease-in-out infinite}
+.low-battery-bar{height:14px;background:#1a0b0e;border:1px solid #ff8a96;border-radius:999px;
+  margin-top:12px;overflow:hidden}
+.low-battery-fill{height:100%;background:linear-gradient(90deg,#ff5a6e,#f7b731);border-radius:999px;
+  transform-origin:left center;animation:lowBatteryFill 1s ease forwards}
+.low-battery-meta{color:#ffd7dc;font-size:13px;line-height:1.7;margin:9px 0 0;overflow-wrap:anywhere}
+.low-battery-meta small{color:#ffb3bc}
+.low-battery-actions{display:flex;gap:9px;margin-top:13px}
+.low-battery-actions button{flex:1;min-width:0;padding:11px;border-radius:12px;font-weight:900;min-height:48px}
+.low-battery-dismiss{border:1px solid #ff8a96;background:transparent;color:#ffd7dc}
+.low-battery-chips .chip{flex:1 1 0;min-width:0;padding:10px 6px}
+#lowBatterySection .toggle-row small{display:block;color:var(--muted);margin-top:2px}
+#lowBatteryPermissionBtn{margin-top:10px}
+@media (prefers-reduced-motion: reduce){
+  .low-battery-card,.low-battery-warn,.low-battery-fill{animation:none!important}
+}

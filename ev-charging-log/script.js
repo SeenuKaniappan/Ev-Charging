@@ -21,7 +21,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45 };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0 };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -353,6 +353,15 @@ function sanitizeSettingsRecord(raw) {
   out.garageRecords = sanitizeGarageList(src.garageRecords, sanitizeGarageRecord, 'garage-record');
   out.garageDocuments = sanitizeGarageList(src.garageDocuments, sanitizeGarageDocument, 'garage-doc');
   out.trips = sanitizeGarageList(src.trips, sanitizeTripRecord, 'trip');
+  // Low battery warning (v3.36)
+  out.lowBatteryEnabled = src.lowBatteryEnabled !== false;
+  out.lowBatteryLimitPct = isFinite(Number(src.lowBatteryLimitPct)) && Number(src.lowBatteryLimitPct) >= 1 && Number(src.lowBatteryLimitPct) <= 99
+    ? Math.round(Number(src.lowBatteryLimitPct)) : 20;
+  out.lowBatteryNotify = src.lowBatteryNotify !== false;
+  out.lowBatteryRemind2h = src.lowBatteryRemind2h !== false;
+  out.lowBatteryDismissedSig = typeof src.lowBatteryDismissedSig === 'string' ? src.lowBatteryDismissedSig.slice(0, 200) : '';
+  out.lowBatteryNotifiedSig = typeof src.lowBatteryNotifiedSig === 'string' ? src.lowBatteryNotifiedSig.slice(0, 200) : '';
+  out.lowBatteryNotifiedAt = isFinite(Number(src.lowBatteryNotifiedAt)) && Number(src.lowBatteryNotifiedAt) > 0 ? Number(src.lowBatteryNotifiedAt) : 0;
   return out;
 }
 function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
@@ -1573,7 +1582,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -2087,6 +2096,7 @@ function fillSettings() {
       'Blank = type default (' + fmtNum(petrolMileageForVehicle(sv0)) + ' km/litre)';
   }
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
+  try { syncLowBatterySettings(); } catch (e) {}
   syncCarFields();
 }
 $('customCarName').addEventListener('input', () => {
@@ -3155,7 +3165,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.35';
+const APP_VERSION = '3.36';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5482,3 +5492,194 @@ if ($('exportTripsBtn')) $('exportTripsBtn').addEventListener('click', async () 
   }
 });
 try { renderTrips(); } catch (e) {}
+
+// ---- Low battery warning (v3.36, Seenu-approved animated design) ----
+// Last known battery only: newest trip end % or charging end % for the
+// default vehicle, whichever is newer. The app cannot read live car battery.
+function lowBatteryVehicle() {
+  ensureVehicles(settings);
+  const chargeable = settings.vehicles.filter(isChargeableVehicle);
+  return chargeable.find((v) => v.isDefault) || chargeable[0] || selectedVehicle();
+}
+function lowBatteryReading() {
+  const vehicle = lowBatteryVehicle();
+  if (!vehicle) return null;
+  const cands = [];
+  (settings.trips || []).filter((t) => t.vehicleId === vehicle.id).forEach((t) => {
+    cands.push({ soc: Number(t.endSoc), source: 'Trip', date: t.date, time: '',
+      ts: t.createdAt || Date.parse(t.date + 'T23:59:00') || 0,
+      sig: 'trip|' + t.id + '|' + t.endSoc + '|' + (t.updatedAt || t.createdAt || t.date) });
+  });
+  sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === vehicle.id &&
+    s.endSoc != null).forEach((s) => {
+    cands.push({ soc: Number(s.endSoc), source: 'Charging', date: s.date,
+      time: s.endTime || '',
+      ts: Date.parse(s.date + 'T' + (s.endTime || s.startTime || '00:00') + ':00') || 0,
+      sig: 'charging|' + s.id + '|' + s.endSoc + '|' + s.date + '|' + (s.endTime || '') });
+  });
+  cands.sort((a, b) => (b.ts - a.ts) || (a.soc - b.soc));
+  if (!cands.length || !isFinite(cands[0].soc)) return null;
+  return Object.assign({ vehicle: vehicle }, cands[0]);
+}
+function lowBatteryRangeKm(reading) {
+  const trips = (settings.trips || []).filter((t) => t.vehicleId === reading.vehicle.id);
+  let km = 0, pct = 0;
+  trips.forEach((t) => { const c = tripCalc(t); if (c.distanceKm > 0 && c.batteryUsedPct > 0) { km += c.distanceKm; pct += c.batteryUsedPct; } });
+  if (km > 0 && pct > 0) return Math.round((km / pct) * reading.soc);
+  const kwh = Number(reading.vehicle.batteryKwh) || Number(settings.batteryKwh) || 45;
+  // Rough fallback only: about 8 km per kWh for a car-sized pack.
+  return Math.round((reading.soc / 100) * kwh * 8);
+}
+function maybeNotifyLowBattery(reading, limit) {
+  try {
+    if (!settings.lowBatteryNotify) return false;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    const nowMs = Date.now();
+    const same = settings.lowBatteryNotifiedSig === reading.sig;
+    if (same && !settings.lowBatteryRemind2h) return false;
+    if (same && settings.lowBatteryNotifiedAt && nowMs - settings.lowBatteryNotifiedAt < 2 * 60 * 60 * 1000) return false;
+    const title = 'Battery low — ' + fmtNum(reading.soc) + '%';
+    const opts = { body: 'Please charge your vehicle. Below your ' + limit + '% warning limit.',
+      tag: 'ev-low-battery', icon: 'icon.svg', badge: 'icon.svg' };
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready.then((reg) => {
+        if (reg && reg.showNotification) {
+          return Promise.resolve(reg.showNotification(title, opts))
+            .catch(() => { try { new Notification(title, opts); } catch (e) {} });
+        }
+        new Notification(title, opts);
+      }).catch(() => { try { new Notification(title, opts); } catch (e) {} });
+    } else {
+      new Notification(title, opts);
+    }
+    settings.lowBatteryNotifiedSig = reading.sig;
+    settings.lowBatteryNotifiedAt = nowMs;
+    saveAll();
+    return true;
+  } catch (e) { return false; }
+}
+function renderLowBattery() {
+  const card = $('lowBatteryCard');
+  if (!card) return;
+  const limit = Number(settings.lowBatteryLimitPct) || 20;
+  const reading = settings.lowBatteryEnabled !== false ? lowBatteryReading() : null;
+  if (!reading || reading.soc > limit || settings.lowBatteryDismissedSig === reading.sig) {
+    card.classList.add('hidden'); card.innerHTML = ''; card.removeAttribute('data-low-sig'); return;
+  }
+  if (!card.classList.contains('hidden') && card.getAttribute('data-low-sig') === reading.sig + '|' + limit) {
+    maybeNotifyLowBattery(reading, limit); return;
+  }
+  card.setAttribute('data-low-sig', reading.sig + '|' + limit);
+  const rangeKm = lowBatteryRangeKm(reading);
+  const when = fmtDate(reading.date) + (reading.time ? ', ' + fmtTime(reading.time) : '');
+  card.innerHTML =
+    '<div class="low-battery-head"><span class="low-battery-warn" aria-hidden="true">⚠️</span>' +
+    '<strong>Battery low — ' + esc(fmtNum(reading.soc)) + '%</strong></div>' +
+    '<div class="low-battery-bar" role="img" aria-label="Battery ' + esc(fmtNum(reading.soc)) + ' percent">' +
+    '<div class="low-battery-fill" style="width:' + Math.max(0, Math.min(100, reading.soc)) + '%"></div></div>' +
+    '<p class="low-battery-meta">Below your ' + esc(limit) + '% warning limit · ' +
+    esc(reading.vehicle.name || 'Vehicle') + '<br>Estimated range about ' + esc(rangeKm) + ' km<br>' +
+    'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
+    '<small>Based on your last entry. The app cannot read live car battery directly.</small></p>' +
+    '<div class="low-battery-actions">' +
+    '<button type="button" id="lowBatteryFindBtn" class="gold-btn">Find charger</button>' +
+    '<button type="button" id="lowBatteryDismissBtn" class="low-battery-dismiss">Dismiss</button></div>';
+  card.classList.remove('hidden');
+  const findBtn = $('lowBatteryFindBtn');
+  if (findBtn) findBtn.addEventListener('click', () => showScreen('stations'));
+  const dismissBtn = $('lowBatteryDismissBtn');
+  if (dismissBtn) dismissBtn.addEventListener('click', () => {
+    settings.lowBatteryDismissedSig = reading.sig;
+    saveAllOrWarn(); scheduleDriveAutoSync(); renderLowBattery();
+  });
+  maybeNotifyLowBattery(reading, limit);
+}
+function syncLowBatterySettings() {
+  const limit = Number(settings.lowBatteryLimitPct) || 20;
+  const isPreset = [15, 20, 30].includes(limit);
+  if ($('lowBatteryEnabled')) $('lowBatteryEnabled').checked = settings.lowBatteryEnabled !== false;
+  if ($('lowBatteryNotify')) $('lowBatteryNotify').checked = settings.lowBatteryNotify !== false;
+  if ($('lowBatteryRemind2h')) $('lowBatteryRemind2h').checked = settings.lowBatteryRemind2h !== false;
+  document.querySelectorAll('[data-low-limit]').forEach((btn) => {
+    const v = btn.getAttribute('data-low-limit');
+    btn.classList.toggle('active', v === 'custom' ? !isPreset : Number(v) === limit);
+  });
+  if ($('lowBatteryCustomWrap')) $('lowBatteryCustomWrap').classList.toggle('hidden', isPreset);
+  if ($('lowBatteryCustom') && document.activeElement !== $('lowBatteryCustom')) {
+    $('lowBatteryCustom').value = isPreset ? '' : limit;
+  }
+  const msg = $('lowBatteryMessage');
+  if (msg && !msg.textContent) {
+    msg.textContent = typeof Notification === 'undefined'
+      ? 'Notifications are not supported in this browser. Home warning will still show.'
+      : (Notification.permission === 'granted'
+        ? 'Notifications allowed.'
+        : 'Tap Allow notifications if you want a phone notification. Home warning works without it.');
+  }
+}
+function saveLowBatterySettings(message) {
+  const ok = saveAllOrWarn();
+  scheduleDriveAutoSync();
+  syncLowBatterySettings();
+  renderLowBattery();
+  const msg = $('lowBatteryMessage');
+  if (msg) msg.textContent = ok ? (message || 'Low battery warning settings saved.') : SAVE_FAIL_MSG;
+}
+if ($('lowBatteryEnabled')) $('lowBatteryEnabled').addEventListener('change', (e) => {
+  settings.lowBatteryEnabled = e.target.checked;
+  saveLowBatterySettings(e.target.checked ? 'Low battery warning ON.' : 'Low battery warning OFF.');
+});
+if ($('lowBatteryNotify')) $('lowBatteryNotify').addEventListener('change', (e) => {
+  settings.lowBatteryNotify = e.target.checked;
+  saveLowBatterySettings(e.target.checked ? 'Low battery notification ON.' : 'Low battery notification OFF.');
+});
+if ($('lowBatteryRemind2h')) $('lowBatteryRemind2h').addEventListener('change', (e) => {
+  settings.lowBatteryRemind2h = e.target.checked;
+  saveLowBatterySettings(e.target.checked ? 'Remind again after 2 hours ON.' : 'Remind again after 2 hours OFF.');
+});
+document.querySelectorAll('[data-low-limit]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const v = btn.getAttribute('data-low-limit');
+    if (v === 'custom') {
+      document.querySelectorAll('[data-low-limit]').forEach((b) =>
+        b.classList.toggle('active', b === btn));
+      if ($('lowBatteryCustomWrap')) $('lowBatteryCustomWrap').classList.remove('hidden');
+      if ($('lowBatteryCustom')) {
+        if (!$('lowBatteryCustom').value) $('lowBatteryCustom').value = settings.lowBatteryLimitPct || 20;
+        $('lowBatteryCustom').focus();
+      }
+      return;
+    }
+    settings.lowBatteryLimitPct = Number(v);
+    saveLowBatterySettings('Warning limit set to ' + v + '%.');
+  });
+});
+if ($('lowBatteryCustom')) $('lowBatteryCustom').addEventListener('change', (e) => {
+  const v = Math.round(Number(e.target.value));
+  if (!isFinite(v) || v < 1 || v > 99) {
+    const msg = $('lowBatteryMessage');
+    if (msg) msg.textContent = 'Custom limit must be between 1% and 99%.';
+    syncLowBatterySettings(); return;
+  }
+  settings.lowBatteryLimitPct = v;
+  saveLowBatterySettings('Warning limit set to ' + v + '%.');
+});
+if ($('lowBatteryPermissionBtn')) $('lowBatteryPermissionBtn').addEventListener('click', async () => {
+  const msg = $('lowBatteryMessage');
+  if (typeof Notification === 'undefined') {
+    if (msg) msg.textContent = 'Notifications are not supported in this browser. Home warning will still show.';
+    return;
+  }
+  try {
+    const result = await Notification.requestPermission();
+    if (msg) msg.textContent = result === 'granted'
+      ? 'Notifications allowed. Low battery notification will show when battery is low.'
+      : 'Notifications not allowed. Home warning will still show.';
+    if (result === 'granted') renderLowBattery();
+  } catch (e) {
+    if (msg) msg.textContent = 'Notification permission could not be asked here. Home warning will still show.';
+  }
+});
+try { syncLowBatterySettings(); renderLowBattery(); } catch (e) {}
+// Remind-again check while app stays open (no background promise).
+setInterval(() => { try { renderLowBattery(); } catch (e) {} }, 15 * 60 * 1000);

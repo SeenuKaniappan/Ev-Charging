@@ -61,6 +61,7 @@
     <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
   </div>
   <p id="homeMessage" class="message home-message hidden" role="status"></p>
+  <section id="lowBatteryCard" class="card low-battery-card hidden" aria-live="polite"></section>
   <section id="reminderCard" class="card reminder-card hidden" aria-live="polite"></section>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
   <div id="homeVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter by vehicle"></div>
@@ -658,6 +659,26 @@
 
   </section>
 
+  <section class="card" id="lowBatterySection">
+    <h2>⚠️ Low battery warning</h2>
+    <p class="hint">Uses the last known battery from your latest trip or charging entry. The app cannot read live car battery directly.</p>
+    <label class="toggle-row"><span><strong>Show warning on Home</strong><small>Animated warning when battery is at or below your limit</small></span><input type="checkbox" id="lowBatteryEnabled" class="toggle" checked aria-label="Low battery warning on or off"></label>
+    <p class="hint" style="margin-top:12px"><strong>Warning limit</strong></p>
+    <div class="chips low-battery-chips" role="group" aria-label="Low battery warning limit">
+      <button type="button" class="chip" data-low-limit="15">15%</button>
+      <button type="button" class="chip active" data-low-limit="20">20%</button>
+      <button type="button" class="chip" data-low-limit="30">30%</button>
+      <button type="button" class="chip" data-low-limit="custom">Custom</button>
+    </div>
+    <label id="lowBatteryCustomWrap" class="hidden">Custom limit (%)
+      <input type="number" id="lowBatteryCustom" min="1" max="99" step="1" inputmode="numeric" placeholder="e.g. 25">
+    </label>
+    <label class="toggle-row"><span><strong>Send notification</strong><small>Only if notification permission is allowed</small></span><input type="checkbox" id="lowBatteryNotify" class="toggle" checked aria-label="Low battery notification on or off"></label>
+    <label class="toggle-row"><span><strong>Remind again after 2 hours</strong><small>If battery is still low and the app is open</small></span><input type="checkbox" id="lowBatteryRemind2h" class="toggle" checked aria-label="Remind again after 2 hours"></label>
+    <button type="button" id="lowBatteryPermissionBtn" class="secondary">Allow notifications</button>
+    <p id="lowBatteryMessage" class="message" role="status"></p>
+  </section>
+
   <section class="card" id="backupSection">
     <h2>🛡️ Backup &amp; Restore</h2>
     <p class="hint">Free for everyone. Backup saves all charging records, trips, My Garage vehicles, records, document details, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
@@ -721,7 +742,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.35</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.36</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
