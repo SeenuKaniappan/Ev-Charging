@@ -85,7 +85,7 @@
       <button type="button" id="homeStationsBtn" class="ghost-btn">📍 Find Charging Stations</button>
     </div>
     <div class="stats">
-      <div><span>Electricity used</span><strong id="statUnits">0 kWh</strong></div>
+      <div><span>Electricity used</span><strong id="statUnits">0 units</strong></div>
       <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
       <div><span>🏠 Home</span><strong id="statHome">₹0</strong></div>
       <div><span>🔌 Outside</span><strong id="statOutside">₹0</strong></div>
@@ -193,7 +193,7 @@
           <button type="button" id="mapBtn" class="secondary map-btn">🗺️ Select from map</button>
           <p id="mapMessage" class="message" role="status"></p>
           <div class="grid2">
-            <label>Units from electricity meter / bill (actual kWh, optional)
+            <label>Units from electricity meter / bill (actual units, optional)
               <input type="number" id="unitsOverride" min="0" step="0.01" inputmode="decimal" placeholder="From bill, if known">
             </label>
             <label>Actual total cost paid (₹, optional)
@@ -329,7 +329,7 @@
       <div class="demo-title">December 2026 — Premium Report</div>
       <div class="demo-stats">
         <div class="demo-stat main"><span>Total cost</span><strong>₹1,845</strong></div>
-        <div class="demo-stat"><span>Total units</span><strong>123 kWh</strong></div>
+        <div class="demo-stat"><span>Total units</span><strong>123 units</strong></div>
         <div class="demo-stat"><span>Sessions</span><strong>9</strong></div>
         <div class="demo-stat"><span>Distance</span><strong>1,240 km</strong></div>
         <div class="demo-stat"><span>Avg cost / km</span><strong>₹1.49/km</strong></div>
@@ -345,14 +345,14 @@
         <div class="demo-bar-wrap"><div class="demo-bar current" style="height:74%"></div><span>Dec</span><small>₹1,845</small></div>
       </div>
       <div class="demo-compare">
-        <div>🏠 Home<br><strong>₹1,215</strong> · 81 kWh · ₹15.00/kWh</div>
-        <div>🔌 Outside<br><strong>₹630</strong> · 42 kWh · ₹15.00/kWh</div>
+        <div>🏠 Home<br><strong>₹1,215</strong> · 81 units · ₹15.00/unit</div>
+        <div>🔌 Outside<br><strong>₹630</strong> · 42 units · ₹15.00/unit</div>
       </div>
-      <div class="demo-provider">🏷️ Cheapest charging company: <strong>Home ₹15.00/kWh</strong> · Statiq ₹24.50/kWh · Tata Power EZ Charge ₹21.00/kWh</div>
+      <div class="demo-provider">🏷️ Cheapest charging company: <strong>Home ₹15.00/unit</strong> · Statiq ₹24.50/unit · Tata Power EZ Charge ₹21.00/unit</div>
       <div class="demo-history">
-        <div class="demo-entry"><strong>24 Dec 2026</strong> <span class="badge">Home</span><br>20% → 80% (+60%) · battery added 27 kWh · electricity used (estimated, incl. 10% charging loss) 29.7 units · ₹445.50 · ₹15.00/kWh<br>Home · AC · 📍 Home · Vehicle reading 20,804 km</div>
-        <div class="demo-entry"><strong>21 Dec 2026</strong> <span class="badge">Outside</span><br>18% → 85% (+67%) · 30.2 units · ₹740 · ₹24.50/kWh<br>Statiq · DC · 📍 Highway charging stop · Vehicle reading 20,512 km</div>
-        <div class="demo-entry"><strong>18 Dec 2026</strong> <span class="badge">Home</span><br>32% → 90% (+58%) · 26.1 units · ₹392 · ₹15.00/kWh<br>Home · AC · 📍 Home · Vehicle reading 20,196 km</div>
+        <div class="demo-entry"><strong>24 Dec 2026</strong> <span class="badge">Home</span><br>20% → 80% (+60%) · battery added 27 kWh · electricity used (estimated, incl. 10% charging loss) 29.7 units · ₹445.50 · ₹15.00/unit<br>Home · AC · 📍 Home · Vehicle reading 20,804 km</div>
+        <div class="demo-entry"><strong>21 Dec 2026</strong> <span class="badge">Outside</span><br>18% → 85% (+67%) · 30.2 units · ₹740 · ₹24.50/unit<br>Statiq · DC · 📍 Highway charging stop · Vehicle reading 20,512 km</div>
+        <div class="demo-entry"><strong>18 Dec 2026</strong> <span class="badge">Home</span><br>32% → 90% (+58%) · 26.1 units · ₹392 · ₹15.00/unit<br>Home · AC · 📍 Home · Vehicle reading 20,196 km</div>
       </div>
       <p class="demo-note">Sample savings: 1,240 km at petrol ₹105/litre and 15 km/litre = ₹8,680 petrol cost; minus ₹1,845 EV cost = ₹6,835 saved. Sample data shown for preview. Your real report uses your own entries and your Settings assumptions.</p>
     </div>
@@ -510,7 +510,7 @@
         </label>
       </div>
       <p class="hint">Used only for the Savings vs petrol estimate. Defaults: petrol ₹105/litre, car 15 km/litre, scooter/bike 45 km/litre. Leave the selected-vehicle mileage blank to use the car or scooter/bike mileage above; type a value only if this one vehicle is different, and clear it to go back to the default. All-vehicles savings are added vehicle by vehicle.</p>
-      <label>Meter reading (kWh, optional)
+      <label>Meter reading (units, optional)
         <input type="number" id="meterReading" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
       </label>
       <button type="submit" class="primary">Save Settings</button>
@@ -581,7 +581,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.27</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.28</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

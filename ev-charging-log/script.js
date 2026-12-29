@@ -779,8 +779,8 @@ function updatePreview() {
   const dur = durationMinutes(v.startTime, v.endTime);
   box.textContent = (pv ? vehicleIcon(pv.type) + ' ' + pv.name + ' · ' : '') + '+' + c.increase + '% · Battery added ' + fmtNum(c.batteryAddedKwh) + ' kWh' +
     ' · Electricity ' + (c.consumedEstimated ? 'used (estimated) ' : 'used (actual) ') +
-    fmtNum(c.consumedKwh) + ' kWh · ' + (v.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(c.cost) +
-    ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
+    fmtNum(c.consumedKwh) + ' units · ' + (v.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(c.cost) +
+    ' · ' + fmtMoney(c.pricePerKwh) + '/unit · ' + fmtMoney(c.costPerPercent) + ' per %' +
     (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
     (dur != null ? ' · ' + fmtDuration(dur) : '') +
     (chargerLabel(v.chargeType, v.chargerPowerKw) ? ' · ' + chargerLabel(v.chargeType, v.chargerPowerKw) : '') +
@@ -837,7 +837,7 @@ function renderFinish() {
       renderAll();
       cancelReminder(s.id);
       showHomeMessage('✅ Session finished: +' + (endSoc - s.startSoc) + '% · ' +
-        fmtNum(updated.consumedKwh) + ' kWh used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.');
+        fmtNum(updated.consumedKwh) + ' units used' + (updated.consumedEstimated ? ' (estimated)' : '') + ' · ' + fmtMoney(updated.costInr) + '.');
       if (!savedOk1) showHomeMessage(SAVE_FAIL_MSG);
     });
   });
@@ -1157,9 +1157,9 @@ function renderSummary() {
   const filterVehicle = vehicleFilter !== 'all' ? getVehicle(vehicleFilter) : null;
   $('heroMonth').textContent = monthName(viewYear, viewMonth).toUpperCase() + ' TOTAL COST' +
     (filterVehicle ? ' · ' + filterVehicle.name.toUpperCase() : (settings.vehicles.length > 1 ? ' · ALL VEHICLES' : ''));
-  $('heroMeta').textContent = fmtNum(t.units) + ' kWh used' + (t.anyEstimated ? ' (estimated)' : '') + ' · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
+  $('heroMeta').textContent = fmtNum(t.units) + ' units used' + (t.anyEstimated ? ' (estimated)' : '') + ' · ' + t.count + ' session' + (t.count === 1 ? '' : 's') +
     (t.km != null ? ' · ' + t.km.toLocaleString('en-IN') + ' km' : '');
-  $('statUnits').textContent = fmtNum(t.units) + ' kWh';
+  $('statUnits').textContent = fmtNum(t.units) + ' units';
   $('statSessions').textContent = String(t.count);
   $('statSplit').textContent = fmtMoney(t.home) + ' / ' + fmtMoney(t.outside);
   $('statHome').textContent = fmtMoney(t.home);
@@ -1195,7 +1195,7 @@ function renderSummary() {
       x.date.startsWith(String(viewYear) + '-') && x.costInr != null));
     const ySave = petrolSavingsByVehicle(yearRows);
     $('reportYearTotal').textContent =
-      fmtMoney(yt.cost) + ' · ' + fmtNum(yt.units) + ' kWh used · ' + yt.count + ' sessions (' + viewYear + ')' +
+      fmtMoney(yt.cost) + ' · ' + fmtNum(yt.units) + ' units used · ' + yt.count + ' sessions (' + viewYear + ')' +
       (ySave.km > 0 ? ' · ' + (ySave.saved >= 0
         ? 'est. saved vs petrol ₹' + Math.round(ySave.saved).toLocaleString('en-IN')
         : 'est. ₹' + Math.round(-ySave.saved).toLocaleString('en-IN') + ' more than petrol') +
@@ -1212,7 +1212,7 @@ function renderSummary() {
         return '<div class="vehicle-break-row"><div class="rowline"><strong>' + vehicleIcon(v.type) + ' ' + esc(v.name) +
           '</strong><strong>' + fmtMoney(vt.cost) + '</strong></div>' +
           '<div class="vehicle-bar"><i style="width:' + pct + '%"></i></div>' +
-          '<small>' + fmtNum(vt.units) + ' kWh used · ' + vt.count + ' session' + (vt.count === 1 ? '' : 's') + '</small></div>';
+          '<small>' + fmtNum(vt.units) + ' units used · ' + vt.count + ' session' + (vt.count === 1 ? '' : 's') + '</small></div>';
       }).join('');
     } else { breakdown.classList.add('hidden'); breakdown.innerHTML = ''; }
   }
@@ -1226,7 +1226,7 @@ function renderSummary() {
     });
     const best = Object.keys(byP).map((n) => ({ n, per: byP[n].cost / byP[n].units }))
       .sort((a, b) => a.per - b.per)[0];
-    $('reportCheapest').textContent = best.n + ' ' + fmtMoney(round2(best.per)) + '/kWh';
+    $('reportCheapest').textContent = best.n + ' ' + fmtMoney(round2(best.per)) + '/unit';
   } else $('reportCheapest').textContent = '—';
   const months = [];
   for (let i = 5; i >= 0; i--) {
@@ -1238,7 +1238,7 @@ function renderSummary() {
     const h = Math.max(4, Math.round((x.mt.cost / max) * 100));
     const mon = x.d.toLocaleString('en-IN', { month: 'short' });
     const title = monthName(x.d.getFullYear(), x.d.getMonth()) + ': ' + fmtMoney(x.mt.cost) +
-      ' · ' + fmtNum(x.mt.units) + ' kWh used · ' + x.mt.count + ' sessions';
+      ' · ' + fmtNum(x.mt.units) + ' units used · ' + x.mt.count + ' sessions';
     return '<div class="chart-col' + (idx === 5 ? ' current' : '') + '" title="' + title + '">' +
       '<em>' + (x.mt.cost ? '₹' + Math.round(x.mt.cost).toLocaleString('en-IN') : '₹0') + '</em>' +
       '<div class="chart-bar" style="height:' + h + '%"></div><small>' + mon + '</small></div>';
@@ -1377,7 +1377,7 @@ function renderHistory() {
         '" aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
         '<span><strong>' + esc(historyMonthLabel(g.key)) + '</strong>' +
         '<span class="history-month-meta">' + g.rows.length + ' session' + (g.rows.length === 1 ? '' : 's') +
-        ' · ' + fmtMoney(cost) + ' · ' + fmtNum(kwh) + ' kWh</span></span>' +
+        ' · ' + fmtMoney(cost) + ' · ' + fmtNum(kwh) + ' units</span></span>' +
         '<span class="history-month-chevron" aria-hidden="true">' + (expanded ? '⌃' : '⌄') + '</span></button>' +
       shown.map(cardHtml).join('') +
       (expanded && remaining > 0
@@ -1634,7 +1634,7 @@ $('sessionForm').addEventListener('submit', (e) => {
     resetForm();
     renderAll();
     showHomeMessage(!savedOk4 ? SAVE_FAIL_MSG : (finished
-      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) +
+      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' units' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) +
         (chargerLabel(s.chargeType, s.chargerPowerKw) ? ' · ' + chargerLabel(s.chargeType, s.chargerPowerKw) : '') + '.'
       : '✅ Charging started. Finish it later from the panel below.' +
         (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '')));
@@ -2977,7 +2977,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.27';
+const APP_VERSION = '3.28';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3162,13 +3162,13 @@ function renderPremiumReports() {
   };
   const home = split('home'), outside = split('outside');
   const line = (label, v) => v.count
-    ? label + ': <strong>' + fmtMoney(v.cost) + '</strong> · ' + fmtNum(v.units) + ' kWh used · ' +
-      v.count + ' sessions · ' + fmtMoney(v.perKwh) + '/kWh'
+    ? label + ': <strong>' + fmtMoney(v.cost) + '</strong> · ' + fmtNum(v.units) + ' units used · ' +
+      v.count + ' sessions · ' + fmtMoney(v.perKwh) + '/unit'
     : label + ': no sessions yet';
   box.innerHTML =
     '<strong>🏷️ Charging-company cost</strong> (cheapest first)' + (done.some((x) => sessionEnergy(x).consumedEstimated) ? ' · units include estimated values where meter units were not entered' : '') + '<ul>' +
-    providers.map((p) => '<li>' + esc(p.name) + ' — <strong>' + fmtMoney(p.perKwh) + '/kWh</strong> · ' +
-      fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' kWh used · ' + p.count + ' sessions</li>').join('') +
+    providers.map((p) => '<li>' + esc(p.name) + ' — <strong>' + fmtMoney(p.perKwh) + '/unit</strong> · ' +
+      fmtMoney(p.cost) + ' · ' + fmtNum(p.units) + ' units used · ' + p.count + ' sessions</li>').join('') +
     '</ul><strong>🏠 Home vs Outside</strong><br>' + line('Home', home) + '<br>' + line('Outside', outside);
 }
 
