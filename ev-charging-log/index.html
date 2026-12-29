@@ -260,6 +260,118 @@
   </section>
 
 </div>
+<div class="screen" id="screen-garage" data-screen="garage">
+  <div class="hello-block"><h1>My Garage 🚗</h1><p class="car-line">Car, bike and scooter — all in one app</p></div>
+  <section class="card" id="vehiclesSection">
+    <h2>🚗 My Garage</h2>
+    <p class="hint">Add your car, bike and scooter in one app. Tap a vehicle for service, insurance, documents and expenses. Charging entries use electric vehicles. <span id="vehiclesGateNote"></span></p>
+    <div id="vehicleList"></div>
+    <button type="button" id="addVehicleBtn" class="gold-btn">＋ Add Vehicle</button>
+    <form id="vehicleForm" class="hidden">
+      <h3 id="vehicleFormTitle">Add Vehicle</h3>
+      <label>Vehicle type
+        <select id="vehType">
+          <option value="car">Car</option>
+          <option value="scooter">Scooter</option>
+          <option value="bike">Bike (motorcycle)</option>
+        </select>
+      </label>
+      <label>Search brand or model
+        <input type="search" id="vehSearch" placeholder="Type brand or model, e.g. Ola, Ather, Nexon" autocomplete="off">
+      </label>
+      <div id="vehSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Vehicle suggestions"></div>
+      <label>Brand
+        <select id="vehBrand"></select>
+      </label>
+      <label>Model
+        <select id="vehModel"></select>
+      </label>
+      <label id="vehCustomWrap" class="hidden">Your vehicle name
+        <input type="text" id="vehCustomName" placeholder="e.g. My EV scooter" autocomplete="off">
+      </label>
+      <label id="vehBatteryWrap">Battery capacity (kWh)
+        <input type="number" id="vehBatteryKwh" min="0.1" step="0.01" inputmode="decimal" placeholder="45">
+      </label>
+      <label>Fuel
+        <select id="vehFuel">
+          <option value="electric">Electric</option><option value="petrol">Petrol</option>
+          <option value="diesel">Diesel</option><option value="cng">CNG</option><option value="hybrid">Hybrid</option>
+        </select>
+      </label>
+      <div class="grid2">
+        <label>Number plate (optional)<input type="text" id="vehPlate" placeholder="TN-00-XXXX" autocomplete="off"></label>
+        <label id="vehTankWrap" class="hidden">Tank capacity (litres, optional)<input type="number" id="vehTankLitres" min="0" step="0.1" inputmode="decimal" placeholder="e.g. 12"></label>
+      </div>
+      <div class="grid2">
+        <label>Purchase date (optional)<input type="date" id="vehPurchaseDate"></label>
+        <label>Current odometer (km, optional)<input type="number" id="vehOdometerKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 19677"></label>
+      </div>
+      <label class="toggle-row"><span>Default vehicle</span><input type="checkbox" id="vehIsDefault" class="toggle"></label>
+      <div class="actions">
+        <button type="submit" id="vehSaveBtn" class="primary">Save Vehicle</button>
+        <button type="button" id="vehCancelBtn" class="secondary">Cancel</button>
+      </div>
+      <p id="vehMessage" class="message" role="status"></p>
+    </form>
+    <p id="vehicleListMessage" class="message" role="status"></p>
+  </section>
+
+  <section class="card hidden" id="garageDetail">
+    <button type="button" id="garageBackBtn" class="secondary small">‹ All vehicles</button>
+    <h2 id="garageDetailTitle">Vehicle</h2>
+    <p class="hint" id="garageDetailMeta"></p>
+    <div class="segmented garage-tabs" role="group" aria-label="Vehicle detail sections">
+      <button type="button" data-garage-tab="overview" class="active">Overview</button>
+      <button type="button" data-garage-tab="records">Records</button>
+      <button type="button" data-garage-tab="documents">Documents</button>
+    </div>
+    <div id="garageOverview"></div>
+    <div id="garageRecords" class="hidden">
+      <div class="garage-total" id="garageRecordsTotal"></div>
+      <div id="garageRecordList"></div>
+      <button type="button" id="garageAddRecordBtn" class="gold-btn">＋ Add Record</button>
+      <form id="garageRecordForm" class="hidden">
+        <h3 id="garageRecordFormTitle">Add Record</h3>
+        <label>Record type<select id="grType">
+          <option>Service</option><option>Insurance</option><option>PUC</option><option>RC</option>
+          <option>Tyre</option><option>Repair</option><option>Accessory</option><option>Other</option>
+        </select></label>
+        <div class="grid2">
+          <label>Date<input type="date" id="grDate" required></label>
+          <label>Odometer (km, optional)<input type="number" id="grOdometerKm" min="0" step="1" inputmode="numeric"></label>
+        </div>
+        <div class="grid2">
+          <label>Cost (₹, optional)<input type="number" id="grCost" min="0" step="0.01" inputmode="decimal"></label>
+          <label>Next due date (optional)<input type="date" id="grNextDueDate"></label>
+        </div>
+        <label>Next due km (optional)<input type="number" id="grNextDueKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 22500"></label>
+        <label>Notes (optional)<input type="text" id="grNotes" autocomplete="off" placeholder="e.g. Service centre name"></label>
+        <div class="actions"><button type="submit" class="primary" id="grSaveBtn">Save Record</button>
+        <button type="button" id="grCancelBtn" class="secondary">Cancel</button></div>
+        <p id="grMessage" class="message" role="status"></p>
+      </form>
+    </div>
+    <div id="garageDocuments" class="hidden">
+      <p class="hint">Save document details and expiry dates here. Photo/PDF upload is not included in this version, so your phone storage stays safe. You can paste a Google Drive link if you keep the file there.</p>
+      <div id="garageDocumentList"></div>
+      <button type="button" id="garageAddDocumentBtn" class="gold-btn">＋ Add Document Details</button>
+      <form id="garageDocumentForm" class="hidden">
+        <h3 id="garageDocumentFormTitle">Add Document Details</h3>
+        <label>Document type<select id="gdType">
+          <option>RC</option><option>Insurance</option><option>PUC</option>
+          <option>Driving Licence</option><option>Other</option>
+        </select></label>
+        <label>Expiry date (optional)<input type="date" id="gdExpiryDate"></label>
+        <label>Document link (optional, https)<input type="url" id="gdLink" placeholder="https://drive.google.com/…" autocomplete="off"></label>
+        <label>Notes (optional)<input type="text" id="gdNotes" autocomplete="off" placeholder="e.g. Policy number last 4 digits"></label>
+        <div class="actions"><button type="submit" class="primary" id="gdSaveBtn">Save Document</button>
+        <button type="button" id="gdCancelBtn" class="secondary">Cancel</button></div>
+        <p id="gdMessage" class="message" role="status"></p>
+      </form>
+    </div>
+    <p id="garageMessage" class="message" role="status"></p>
+  </section>
+</div>
 <div class="screen" id="screen-reports" data-screen="reports">
   <div class="hello-block"><h1>Reports ⭐</h1><p class="car-line">Premium · ₹150 lifetime</p></div>
   <div id="reportsVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter reports by vehicle"></div>
@@ -308,6 +420,7 @@
         <tr><th scope="row">Cost per km report</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Charging company report</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Home vs Outside report</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
+        <tr><th scope="row">My Garage — service, insurance &amp; document records</th><td><span class="cmp-yes" aria-label="Included">✓</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Multiple vehicles (car, scooter &amp; bike)</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Charging reminder</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Scan receipt or screenshot</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
@@ -412,44 +525,7 @@
     <button type="button" id="supportBtn" class="footer-btn" aria-expanded="true" aria-controls="feedbackSection">💬 Support &amp; Feedback</button>
   </nav>
 
-  <section class="card" id="vehiclesSection">
-    <h2>🚗🛵 My Vehicles <span class="premium-badge">⭐ Premium</span></h2>
-    <p class="hint">Add your car, scooter and bike. Each charging entry saves to its vehicle, with separate totals in Home, History and Reports. <span id="vehiclesGateNote"></span></p>
-    <div id="vehicleList"></div>
-    <button type="button" id="addVehicleBtn" class="gold-btn">＋ Add Vehicle</button>
-    <form id="vehicleForm" class="hidden">
-      <h3 id="vehicleFormTitle">Add Vehicle</h3>
-      <label>Vehicle type
-        <select id="vehType">
-          <option value="car">Car</option>
-          <option value="scooter">Scooter</option>
-          <option value="bike">Bike (motorcycle)</option>
-        </select>
-      </label>
-      <label>Search brand or model
-        <input type="search" id="vehSearch" placeholder="Type brand or model, e.g. Ola, Ather, Nexon" autocomplete="off">
-      </label>
-      <div id="vehSuggestions" class="car-suggestions hidden" role="listbox" aria-label="Vehicle suggestions"></div>
-      <label>Brand
-        <select id="vehBrand"></select>
-      </label>
-      <label>Model
-        <select id="vehModel"></select>
-      </label>
-      <label id="vehCustomWrap" class="hidden">Your vehicle name
-        <input type="text" id="vehCustomName" placeholder="e.g. My EV scooter" autocomplete="off">
-      </label>
-      <label>Battery capacity (kWh)
-        <input type="number" id="vehBatteryKwh" min="0.1" step="0.01" inputmode="decimal" placeholder="45">
-      </label>
-      <div class="actions">
-        <button type="submit" id="vehSaveBtn" class="primary">Save Vehicle</button>
-        <button type="button" id="vehCancelBtn" class="secondary">Cancel</button>
-      </div>
-      <p id="vehMessage" class="message" role="status"></p>
-    </form>
-    <p id="vehicleListMessage" class="message" role="status"></p>
-  </section>
+    <section class="card"><h2>🚗 My Garage</h2><p class="hint">Your vehicles, service records, insurance and documents are in the Garage tab.</p><button type="button" id="openGarageBtn" class="gold-btn">Open My Garage</button></section>
   <section class="card" id="settingsSection">
     <h2>⚙️ Settings</h2>
     <p class="hint">These vehicle fields edit the selected vehicle above. Changing electricity rate or battery size does not change sessions already saved.</p>
@@ -526,7 +602,7 @@
 
   <section class="card" id="backupSection">
     <h2>🛡️ Backup &amp; Restore</h2>
-    <p class="hint">Free for everyone. Backup saves all charging records, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
+    <p class="hint">Free for everyone. Backup saves all charging records, My Garage vehicles, records, document details, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
     <p id="backupStatus" class="message" role="status"></p>
     <p id="autoBackupSettingsStatus" class="hint" role="status"></p>
     <div class="actions backup-actions">
@@ -587,7 +663,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.29</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.30</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -598,6 +674,7 @@
   <button type="button" data-nav="home" class="active" aria-label="Home"><span>⌂</span><small>Home</small></button>
   <button type="button" data-nav="add" aria-label="Add charging"><span>＋</span><small>Add</small></button>
   <button type="button" data-nav="stations" aria-label="Find charging stations"><span>📍</span><small>Stations</small></button>
+  <button type="button" data-nav="garage" aria-label="My Garage"><span>🚗</span><small>Garage</small></button>
   <button type="button" data-nav="reports" aria-label="Reports"><span>▥</span><small>Reports</small></button>
   <button type="button" data-nav="settings" aria-label="Settings"><span>⚙</span><small>Settings</small></button>
 </nav>

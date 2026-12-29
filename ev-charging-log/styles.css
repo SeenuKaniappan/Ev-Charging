@@ -257,3 +257,15 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .history-show-more{display:block;width:100%;background:transparent;border:0;color:var(--gold);
   font-weight:800;font-size:15px;padding:14px 8px;min-height:48px}
 .history-month-head:focus-visible,.history-show-more:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* v3.30 My Garage */
+.bottom-nav button small{font-size:9px}
+.garage-tabs{margin:12px 0}
+.garage-item{align-items:flex-start}
+.garage-item .vehicle-info small{display:block;line-height:1.55}
+.garage-due-line{display:block;color:var(--gold)!important;margin-top:3px}
+.garage-total{margin:10px 0;color:var(--text)}
+.garage-overdue{background:#5a1f1f;color:#ffd7d7}
+.garage-soon{background:#5a4512;color:#ffe9b8}
+.garage-ok{background:#123c47;color:#c8fff0}
+#garageRecordForm,#garageDocumentForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}

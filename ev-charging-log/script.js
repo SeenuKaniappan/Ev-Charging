@@ -219,9 +219,11 @@ function sanitizeVehicleRecord(raw) {
   const name = (typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim()
     : (typeof raw.carName === 'string' && raw.carName.trim() ? raw.carName.trim()
       : (model && model !== CUSTOM_MODEL ? model : 'My Vehicle'))).slice(0, 120);
+  const fuel = ['electric','petrol','diesel','cng','hybrid'].includes(raw.fuel) ? raw.fuel : 'electric';
   const kwhRaw = raw.batteryKwh != null ? raw.batteryKwh : raw.batteryKwhSnapshot;
   const batteryKwh = isFinite(Number(kwhRaw)) && Number(kwhRaw) > 0 ? Number(kwhRaw)
-    : (modelKwh(model) || DEFAULT_SETTINGS.batteryKwh);
+    : (fuel === 'electric' || fuel === 'hybrid' ? (modelKwh(model) || DEFAULT_SETTINGS.batteryKwh) : null);
+  const posOrNull = (v) => (v != null && v !== '' && isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : null);
   const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id
     : (typeof raw.id === 'number' && isFinite(raw.id) ? String(raw.id) : null);
   return {
@@ -234,13 +236,56 @@ function sanitizeVehicleRecord(raw) {
     // v3.17: per-vehicle petrol comparison mileage; null = type default
     // (car 15 km/litre, scooter/bike 45 km/litre from Settings).
     petrolMileageKmL: isFinite(Number(raw.petrolMileageKmL)) && Number(raw.petrolMileageKmL) > 0
-      ? Number(raw.petrolMileageKmL) : null
+      ? Number(raw.petrolMileageKmL) : null,
+    // v3.30 My Garage fields. Old vehicles migrate as electric.
+    fuel: fuel,
+    plate: typeof raw.plate === 'string' ? raw.plate.trim().slice(0, 20) : '',
+    tankLitres: posOrNull(raw.tankLitres) > 0 ? posOrNull(raw.tankLitres) : null,
+    purchaseDate: isValidDateStr(raw.purchaseDate) ? raw.purchaseDate : '',
+    odometerKm: posOrNull(raw.odometerKm),
+    isDefault: raw.isDefault === true
   };
 }
 function brandOfModelSafe(name, type) {
   const lists = type && VEHICLE_MODELS[type] ? [VEHICLE_MODELS[type]] : Object.values(VEHICLE_MODELS);
   for (const list of lists) for (const [brand, models] of list) if (models.some(([n]) => n === name)) return brand;
   return null;
+}
+
+const GARAGE_RECORD_TYPES = ['Service','Insurance','PUC','RC','Tyre','Repair','Accessory','Other'];
+const GARAGE_DOC_TYPES = ['RC','Insurance','PUC','Driving Licence','Other'];
+function sanitizeGarageRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isValidDateStr(raw.date)) return null;
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
+  const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id : null;
+  const vehicleId = (typeof raw.vehicleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.vehicleId)) ? raw.vehicleId : null;
+  if (!vehicleId) return null;
+  return { id: id, vehicleId: vehicleId,
+    type: GARAGE_RECORD_TYPES.includes(raw.type) ? raw.type : 'Other',
+    date: raw.date, odometerKm: num(raw.odometerKm), cost: num(raw.cost),
+    nextDueDate: isValidDateStr(raw.nextDueDate) ? raw.nextDueDate : '',
+    nextDueKm: num(raw.nextDueKm), notes: String(raw.notes || '').slice(0, 500) };
+}
+function sanitizeGarageDocument(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id : null;
+  const vehicleId = (typeof raw.vehicleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.vehicleId)) ? raw.vehicleId : null;
+  if (!vehicleId) return null;
+  const link = typeof raw.link === 'string' && /^https:\/\/[^\s]+$/i.test(raw.link.trim())
+    ? raw.link.trim().slice(0, 500) : '';
+  return { id: id, vehicleId: vehicleId,
+    type: GARAGE_DOC_TYPES.includes(raw.type) ? raw.type : 'Other',
+    expiryDate: isValidDateStr(raw.expiryDate) ? raw.expiryDate : '',
+    link: link, notes: String(raw.notes || '').slice(0, 500) };
+}
+function sanitizeGarageList(rawList, fn, prefix) {
+  const seen = new Set();
+  return (Array.isArray(rawList) ? rawList : []).map(fn).filter(Boolean).filter((x) => {
+    if (!x.id) x.id = prefix + '-' + (seen.size + 1);
+    if (seen.has(x.id)) return false;
+    seen.add(x.id); return true;
+  });
 }
 function sanitizeSettingsRecord(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -277,6 +322,8 @@ function sanitizeSettingsRecord(raw) {
     });
   out.selectedVehicleId = typeof src.selectedVehicleId === 'string' &&
     out.vehicles.some((v) => v.id === src.selectedVehicleId) ? src.selectedVehicleId : null;
+  out.garageRecords = sanitizeGarageList(src.garageRecords, sanitizeGarageRecord, 'garage-record');
+  out.garageDocuments = sanitizeGarageList(src.garageDocuments, sanitizeGarageDocument, 'garage-doc');
   return out;
 }
 function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
@@ -296,6 +343,15 @@ function ensureVehicles(s) {
   }
   if (!s.selectedVehicleId || !s.vehicles.some((v) => v.id === s.selectedVehicleId)) {
     s.selectedVehicleId = s.vehicles[0].id;
+  }
+  if (!Array.isArray(s.garageRecords)) s.garageRecords = [];
+  if (!Array.isArray(s.garageDocuments)) s.garageDocuments = [];
+  const defaults = s.vehicles.filter((v) => v.isDefault);
+  if (!defaults.length) {
+    const d = s.vehicles.find((v) => v.id === s.selectedVehicleId) || s.vehicles[0];
+    if (d) d.isDefault = true;
+  } else if (defaults.length > 1) {
+    defaults.slice(1).forEach((v) => { v.isDefault = false; });
   }
   return s;
 }
@@ -402,6 +458,10 @@ let historyVisibleCounts = {}; // month key -> entries shown (20 at a time)
 let historyLatestMonthSeen = null;
 let formVehicleId = settings.selectedVehicleId;
 let editingVehicleId = null;
+let garageVehicleId = null;
+let garageTab = 'overview';
+let editingGarageRecordId = null;
+let editingGarageDocumentId = null;
 let editingId = null;
 const now = new Date();
 let viewYear = now.getFullYear();
@@ -1422,7 +1482,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -1595,6 +1655,10 @@ function showHomeMessage(text) {
 $('sessionForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const v = readForm();
+  if (!isChargeableVehicle(getVehicle(v.vehicleId))) {
+    showFormError('Charging can be recorded only for an electric or hybrid vehicle. Choose an electric vehicle above, or add one in My Garage.');
+    return;
+  }
   const err = validate(v);
   if (err) { showFormError(err); return; }
   clearFieldErrors();
@@ -2977,7 +3041,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.29';
+const APP_VERSION = '3.30';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3427,6 +3491,8 @@ function buildBackupObject() {
     settings: Object.assign({}, settings),
     vehicles: settings.vehicles.map((v) => Object.assign({}, v)),
     selectedVehicleId: settings.selectedVehicleId,
+    garageRecords: (settings.garageRecords || []).map((r) => Object.assign({}, r)),
+    garageDocuments: (settings.garageDocuments || []).map((d) => Object.assign({}, d)),
     sessions: sessions.map((s) => Object.assign({}, s)),
     savedLocations: savedLocations.slice()
   };
@@ -3458,8 +3524,9 @@ function renderBackupStatus() {
 }
 async function backupMyData() {
   const msg = $('backupMessage');
-  if (!sessions.length) {
-    msg.textContent = 'No charging records yet — add a charging session first, then take a backup.';
+  if (!sessions.length && !(settings.garageRecords || []).length &&
+      !(settings.garageDocuments || []).length && settings.vehicles.length <= 1) {
+    msg.textContent = 'No records yet — add a charging session or a My Garage record first, then take a backup.';
     return;
   }
   const filename = backupFilename();
@@ -3542,6 +3609,12 @@ function parseBackupText(text) {
     selectedVehicleId: typeof data.selectedVehicleId === 'string' ? data.selectedVehicleId
       : (data.settings && typeof data.settings.selectedVehicleId === 'string' ? data.settings.selectedVehicleId : null),
     sessions: clean,
+    garageRecords: sanitizeGarageList(
+      Array.isArray(data.garageRecords) ? data.garageRecords
+        : (data.settings && data.settings.garageRecords), sanitizeGarageRecord, 'garage-record'),
+    garageDocuments: sanitizeGarageList(
+      Array.isArray(data.garageDocuments) ? data.garageDocuments
+        : (data.settings && data.settings.garageDocuments), sanitizeGarageDocument, 'garage-doc'),
     totalInFile: data.sessions.length,
     invalidCount: invalid,
     savedLocations: Array.isArray(data.savedLocations)
@@ -3735,9 +3808,23 @@ function planRestore(backup) {
       vehicleUpdates.push({ targetId: targetId, config: Object.assign({}, bv) });
     });
   }
+  const mapGarage = (list, existing) => {
+    const ids = new Set(existing.map((x) => String(x.id)));
+    const out = [];
+    (list || []).forEach((raw) => {
+      const item = Object.assign({}, raw);
+      item.vehicleId = vehicleIdMap[item.vehicleId] ||
+        (settings.vehicles.some((v) => v.id === item.vehicleId) ? item.vehicleId : fallbackVehicleId);
+      if (ids.has(String(item.id))) return;
+      ids.add(String(item.id)); out.push(item);
+    });
+    return out;
+  };
   return { toAdd: toAdd, duplicateCount: duplicates,
     vehiclesToAdd: vehiclesToAdd, vehicleIdMap: vehicleIdMap,
     vehicleUpdates: vehicleUpdates,
+    garageRecordsToAdd: mapGarage(backup.garageRecords, settings.garageRecords || []),
+    garageDocumentsToAdd: mapGarage(backup.garageDocuments, settings.garageDocuments || []),
     selectedVehicleId: fallbackVehicleId };
 }
 function clearRestorePreview() {
@@ -3759,7 +3846,8 @@ function showRestorePreview(backup, sourceLabel) {
     : (backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file');
   $('restorePreviewText').textContent =
     'Backup from ' + (sourceLabel || 'backup file') + ' · ' + when + ' · Vehicle: ' + vehicle + ' · ' +
-    backup.totalInFile + ' records in backup · ' + plan.toAdd.length + ' new · ' +
+    backup.totalInFile + ' charging records in backup · ' + plan.toAdd.length + ' new · ' +
+    ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) + ' new My Garage items · ' +
     plan.duplicateCount + ' duplicates (will be skipped)' +
     (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
   // Only pre-tick settings restore when this phone has no saved settings.
@@ -3799,6 +3887,8 @@ function confirmRestore() {
   // Merge only: append new records, union saved locations, never delete.
   ensureVehicles(settings);
   const addedVehicles = plan.vehiclesToAdd || [];
+  const mergedGarageRecords = (settings.garageRecords || []).concat(plan.garageRecordsToAdd || []);
+  const mergedGarageDocuments = (settings.garageDocuments || []).concat(plan.garageDocumentsToAdd || []);
   if (restoreSettings) {
     const keptVehicles = settings.vehicles.concat(addedVehicles);
     // Apply backed-up vehicle configuration to matching existing vehicles,
@@ -3810,6 +3900,11 @@ function confirmRestore() {
       target.name = c.name; target.type = c.type; target.brand = c.brand;
       target.model = c.model; target.batteryKwh = c.batteryKwh;
       target.petrolMileageKmL = c.petrolMileageKmL != null ? c.petrolMileageKmL : null;
+      target.fuel = c.fuel || 'electric'; target.plate = c.plate || '';
+      target.tankLitres = c.tankLitres != null ? c.tankLitres : null;
+      target.purchaseDate = c.purchaseDate || '';
+      target.odometerKm = c.odometerKm != null ? c.odometerKm : null;
+      target.isDefault = c.isDefault === true;
     });
     settings = backup.settings;
     settings.vehicles = keptVehicles;
@@ -3820,6 +3915,9 @@ function confirmRestore() {
   } else {
     settings.vehicles = settings.vehicles.concat(addedVehicles);
   }
+  settings.garageRecords = mergedGarageRecords;
+  settings.garageDocuments = mergedGarageDocuments;
+  ensureVehicles(settings);
   formVehicleId = settings.selectedVehicleId;
   sessions = sessions.concat(plan.toAdd);
   backup.savedLocations.forEach((name) => {
@@ -3833,7 +3931,9 @@ function confirmRestore() {
   try { fillSettings(); } catch (e) {}
   renderAll();
   try { scheduleDriveAutoSync(); } catch (e) {}
-  msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' records added, ' +
+  msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' charging records and ' +
+    ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) +
+    ' My Garage items added, ' +
     plan.duplicateCount + ' duplicates skipped' +
     (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
     (restoreSettings ? ' Vehicle and electricity-rate settings restored from backup.' : ' Your vehicle and electricity-rate settings were kept.') +
@@ -4099,7 +4199,9 @@ async function runDriveAutoSync() {
   driveStatusOverride = '';
   renderDriveSync();
   try {
-    if (!sessions.length) {
+    const localGarageCount = (settings.garageRecords || []).length +
+      (settings.garageDocuments || []).length;
+    if (!sessions.length && !localGarageCount) {
       // Empty-phone guard (v3.25): never overwrite a Drive backup that has
       // records with an empty app. Prompt Restore instead.
       let driveCount = 0;
@@ -4107,7 +4209,10 @@ async function runDriveAutoSync() {
         const dl = await downloadDriveFileText(DRIVE_BACKUP_FILENAME, driveSyncState.backupFileId);
         if (dl) {
           driveSyncState.backupFileId = dl.fileId;
-          driveCount = parseBackupText(dl.text).sessions.length;
+          const parsedDrive = parseBackupText(dl.text);
+          driveCount = parsedDrive.sessions.length +
+            (parsedDrive.garageRecords || []).length +
+            (parsedDrive.garageDocuments || []).length;
         } else {
           const dlCsv = await downloadDriveFileText(DRIVE_SYNC_FILENAME, driveSyncState.fileId);
           if (dlCsv) {
@@ -4243,7 +4348,7 @@ async function restoreFromDrive() {
     if (dlJson) {
       driveSyncState.backupFileId = dlJson.fileId;
       try { backup = parseBackupText(dlJson.text); } catch (e) { backup = null; }
-      if (backup && backup.sessions.length) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
+      if (backup && (backup.sessions.length || (backup.garageRecords || []).length || (backup.garageDocuments || []).length)) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
       else backup = null; // empty/unreadable JSON: try the CSV below
     }
     if (!backup) {
@@ -4255,7 +4360,7 @@ async function restoreFromDrive() {
       }
     }
     saveDriveSyncState();
-    if (!backup || !backup.totalInFile) {
+    if (!backup || (!backup.totalInFile && !(backup.garageRecords || []).length && !(backup.garageDocuments || []).length)) {
       clearRestorePreview();
       const text = 'No EV Charging Log backup with records was found in this Google Drive account. ' +
         'On your old phone, open the app, connect Google Drive and tap Backup now once, ' +
@@ -4341,6 +4446,7 @@ function showScreen(name) {
   if (name === 'add') { try { ensureAddDefaults(); updatePreview(); } catch (e) {} }
   if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
   if (name === 'settings') { try { fillSettings(); } catch (e) {} }
+  if (name === 'garage') { try { renderGarage(); } catch (e) {} }
   if (name === 'stations' && stationState && stationState.center) {
     setTimeout(() => { try { renderStations(); } catch (e) {} }, 80);
   }
@@ -4348,6 +4454,7 @@ function showScreen(name) {
 document.querySelectorAll('[data-nav]').forEach((btn) =>
   btn.addEventListener('click', () => showScreen(btn.getAttribute('data-nav'))));
 $('homeAddBtn').addEventListener('click', () => showScreen('add'));
+if ($('openGarageBtn')) $('openGarageBtn').addEventListener('click', () => showScreen('garage'));
 $('homeStationsBtn').addEventListener('click', () => showScreen('stations'));
 $('bellBtn').addEventListener('click', () => {
   showScreen('reports');
@@ -4362,14 +4469,19 @@ if (aboutCompareBtn) aboutCompareBtn.addEventListener('click', () => {
   const cmp = $('freePremiumCompare');
   if (cmp && cmp.scrollIntoView) setTimeout(() => cmp.scrollIntoView({ block: 'start' }), 60);
 });
+function isChargeableVehicle(v) { return !!v && (v.fuel === 'electric' || v.fuel === 'hybrid' || !v.fuel); }
 function syncVehicleChips() {
   ensureVehicles(settings);
-  if (!formVehicleId || !getVehicle(formVehicleId)) formVehicleId = settings.selectedVehicleId;
+  const chargeable = settings.vehicles.filter(isChargeableVehicle);
+  if (!formVehicleId || !isChargeableVehicle(getVehicle(formVehicleId))) {
+    formVehicleId = chargeable.length ? chargeable[0].id : settings.selectedVehicleId;
+  }
   const box = $('addVehicleChips');
   if (box) {
-    box.innerHTML = settings.vehicles.map((v) =>
+    box.innerHTML = chargeable.length ? chargeable.map((v) =>
       '<button type="button" class="chip' + (v.id === formVehicleId ? ' active' : '') +
-      '" data-form-vehicle="' + esc(v.id) + '">' + vehicleIcon(v.type) + ' ' + esc(v.name) + '</button>').join('');
+      '" data-form-vehicle="' + esc(v.id) + '">' + vehicleIcon(v.type) + ' ' + esc(v.name) + '</button>').join('')
+      : '<span class="hint">No electric vehicle in My Garage. Add one in Garage to record charging.</span>';
     box.querySelectorAll('[data-form-vehicle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         formVehicleId = btn.getAttribute('data-form-vehicle');
@@ -4385,7 +4497,7 @@ function syncVehicleChips() {
     hint.textContent = v.name + ' · ' + fmtNum(Number(v.batteryKwh)) + ' kWh battery.' +
       (editing && editing.vehicleId && editing.vehicleId !== v.id
         ? ' Vehicle changed — saving will recalculate with this vehicle battery size.'
-        : ' Add more vehicles in Settings > My Vehicles.');
+        : ' Add more vehicles in Garage.');
   }
 }
 // ---- My Vehicles (v3.11, Premium; free to test in test build) ----
@@ -4401,19 +4513,29 @@ function renderVehicleList() {
   box.innerHTML = settings.vehicles.map((v) => {
     const count = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length;
     const isSel = v.id === settings.selectedVehicleId;
-    return '<div class="vehicle-card">' +
+    const due = garageNextDue(v.id);
+    const meta = [(VEHICLE_LABELS[v.type] || v.type), fuelLabel(v.fuel),
+      v.plate ? v.plate : '', v.odometerKm != null ? fmtNum(v.odometerKm) + ' km' : '',
+      isChargeableVehicle(v) && v.batteryKwh ? fmtNum(Number(v.batteryKwh)) + ' kWh' :
+        (v.tankLitres ? fmtNum(v.tankLitres) + ' L tank' : ''),
+      count ? count + ' charging session' + (count === 1 ? '' : 's') : ''].filter(Boolean).join(' · ');
+    return '<div class="vehicle-card garage-vehicle-card">' +
       '<span class="vehicle-icon" aria-hidden="true">' + vehicleIcon(v.type) + '</span>' +
       '<div class="vehicle-info"><strong>' + esc(v.name) + '</strong>' +
-      '<small>' + fmtNum(Number(v.batteryKwh)) + ' kWh · ' + (VEHICLE_LABELS[v.type] || v.type) +
-      ' · ' + count + ' session' + (count === 1 ? '' : 's') + '</small></div>' +
-      (isSel ? '<span class="badge">Selected</span>' : '') +
+      '<small>' + esc(meta) + '</small>' +
+      (due ? '<small class="garage-due-line">' + esc(due) + '</small>' : '') + '</div>' +
+      (v.isDefault ? '<span class="badge">⭐ Default</span>' : '') +
+      (isSel && isChargeableVehicle(v) ? '<span class="badge">Charging</span>' : '') +
       '<div class="vehicle-actions">' +
-      (isSel ? '' : '<button type="button" class="secondary small" data-veh-select="' + esc(v.id) + '">Select</button>') +
+      '<button type="button" class="secondary small" data-veh-open="' + esc(v.id) + '">Open</button>' +
+      (isSel || !isChargeableVehicle(v) ? '' : '<button type="button" class="secondary small" data-veh-select="' + esc(v.id) + '">Select</button>') +
       '<button type="button" class="secondary small" data-veh-edit="' + esc(v.id) + '">Edit</button>' +
       '<button type="button" class="danger small" data-veh-delete="' + esc(v.id) + '"' +
       (settings.vehicles.length <= 1 ? ' disabled title="Cannot delete your only vehicle"' : '') + '>Delete</button>' +
       '</div></div>';
   }).join('');
+  box.querySelectorAll('[data-veh-open]').forEach((btn) =>
+    btn.addEventListener('click', () => openGarageVehicle(btn.getAttribute('data-veh-open'))));
   box.querySelectorAll('[data-veh-select]').forEach((btn) =>
     btn.addEventListener('click', () => selectVehicle(btn.getAttribute('data-veh-select'))));
   box.querySelectorAll('[data-veh-edit]').forEach((btn) =>
@@ -4464,7 +4586,13 @@ function openVehicleForm(editId) {
     $('vehCustomWrap').classList.toggle('hidden', v.model !== CUSTOM_MODEL);
     $('vehCustomName').value = v.model === CUSTOM_MODEL ? v.name : '';
     $('vehSearch').value = v.model === CUSTOM_MODEL ? '' : v.model;
-    $('vehBatteryKwh').value = v.batteryKwh;
+    $('vehBatteryKwh').value = v.batteryKwh || '';
+    $('vehFuel').value = v.fuel || 'electric';
+    $('vehPlate').value = v.plate || '';
+    $('vehTankLitres').value = v.tankLitres != null ? v.tankLitres : '';
+    $('vehPurchaseDate').value = v.purchaseDate || '';
+    $('vehOdometerKm').value = v.odometerKm != null ? v.odometerKm : '';
+    $('vehIsDefault').checked = v.isDefault === true;
   } else {
     $('vehicleFormTitle').textContent = 'Add Vehicle';
     $('vehSaveBtn').textContent = 'Add Vehicle';
@@ -4473,9 +4601,21 @@ function openVehicleForm(editId) {
     $('vehCustomName').value = '';
     $('vehSearch').value = '';
     $('vehBatteryKwh').value = '';
+    $('vehFuel').value = 'electric';
+    $('vehPlate').value = ''; $('vehTankLitres').value = '';
+    $('vehPurchaseDate').value = ''; $('vehOdometerKm').value = '';
+    $('vehIsDefault').checked = false;
   }
+  syncVehicleFuelFields();
   try { $('vehicleForm').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
 }
+function syncVehicleFuelFields() {
+  const fuel = $('vehFuel') ? $('vehFuel').value : 'electric';
+  const electric = fuel === 'electric' || fuel === 'hybrid';
+  if ($('vehBatteryWrap')) $('vehBatteryWrap').classList.toggle('hidden', !electric);
+  if ($('vehTankWrap')) $('vehTankWrap').classList.toggle('hidden', electric);
+}
+if ($('vehFuel')) $('vehFuel').addEventListener('change', syncVehicleFuelFields);
 function closeVehicleForm() {
   editingVehicleId = null;
   $('vehicleForm').classList.add('hidden');
@@ -4491,19 +4631,24 @@ function deleteVehicle(id) {
     return;
   }
   const mine = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === id);
+  const garageCount = (settings.garageRecords || []).filter((r) => r.vehicleId === id).length +
+    (settings.garageDocuments || []).filter((d) => d.vehicleId === id).length;
   const target = settings.vehicles.find((x) => x.id !== id);
-  if (mine.length) {
-    if (!confirm('Delete ' + v.name + '? Its ' + mine.length + ' charging session' +
-        (mine.length === 1 ? '' : 's') + ' will move to ' + target.name + '. Sessions will not be deleted.')) {
-      msg.textContent = 'Delete cancelled. ' + v.name + ' and its sessions are unchanged.';
-      return;
-    }
-    sessions.forEach((s) => { if ((s.vehicleId || settings.selectedVehicleId) === id) s.vehicleId = target.id; });
-  } else if (!confirm('Delete vehicle ' + v.name + '?')) {
-    msg.textContent = 'Delete cancelled.';
+  if (!confirm('Delete ' + v.name + '?' +
+      (mine.length ? ' Its ' + mine.length + ' charging session' + (mine.length === 1 ? '' : 's') +
+        ' will move to ' + target.name + '.' : '') +
+      (garageCount ? ' Its ' + garageCount + ' My Garage record/document item' +
+        (garageCount === 1 ? '' : 's') + ' will be deleted.' : ''))) {
+    msg.textContent = 'Delete cancelled. ' + v.name + ' is unchanged.';
     return;
   }
+  sessions.forEach((s) => { if ((s.vehicleId || settings.selectedVehicleId) === id) s.vehicleId = target.id; });
+  settings.garageRecords = (settings.garageRecords || []).filter((r) => r.vehicleId !== id);
+  settings.garageDocuments = (settings.garageDocuments || []).filter((d) => d.vehicleId !== id);
+  const wasDefault = v.isDefault === true;
   settings.vehicles = settings.vehicles.filter((x) => x.id !== id);
+  if (wasDefault && settings.vehicles.length) settings.vehicles[0].isDefault = true;
+  if (garageVehicleId === id) garageVehicleId = null;
   if (vehicleFilter === id) vehicleFilter = 'all';
   if (settings.selectedVehicleId === id) {
     settings.selectedVehicleId = target.id;
@@ -4523,38 +4668,268 @@ if ($('vehCancelBtn')) $('vehCancelBtn').addEventListener('click', closeVehicleF
 if ($('vehicleForm')) $('vehicleForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const value = $('vehModel').value;
-  const kwh = Number($('vehBatteryKwh').value);
+  const fuel = $('vehFuel').value || 'electric';
+  const electric = fuel === 'electric' || fuel === 'hybrid';
+  const kwh = electric ? Number($('vehBatteryKwh').value) : null;
   const type = $('vehType').value || 'car';
   if (!value) { $('vehMessage').textContent = 'Please select a vehicle model.'; return; }
   if (value === CUSTOM_MODEL && !$('vehCustomName').value.trim()) {
     $('vehMessage').textContent = 'Please type your vehicle name.'; return;
   }
-  if (!kwh || kwh <= 0) { $('vehMessage').textContent = 'Please enter battery capacity in kWh.'; return; }
+  if (electric && (!kwh || kwh <= 0)) { $('vehMessage').textContent = 'Please enter battery capacity in kWh.'; return; }
+  const tank = $('vehTankLitres').value === '' ? null : Number($('vehTankLitres').value);
+  const odo = $('vehOdometerKm').value === '' ? null : Number($('vehOdometerKm').value);
+  if (tank != null && (!isFinite(tank) || tank <= 0)) { $('vehMessage').textContent = 'Tank capacity must be more than 0 litres, or leave it blank.'; return; }
+  if (odo != null && (!isFinite(odo) || odo < 0)) { $('vehMessage').textContent = 'Odometer must be 0 or more, or leave it blank.'; return; }
   let model = value, name = value;
   if (value === CUSTOM_MODEL) { name = $('vehCustomName').value.trim(); }
   else if (kwh !== modelKwh(value)) { model = CUSTOM_MODEL; name = value; }
-  const fields = { name: name, type: type, brand: brandOfModelSafe(value, type) || '', model: model, batteryKwh: kwh };
+  const fields = { name: name, type: type, brand: brandOfModelSafe(value, type) || '', model: model,
+    batteryKwh: kwh, fuel: fuel, plate: $('vehPlate').value.trim().slice(0, 20),
+    tankLitres: electric ? null : tank, purchaseDate: $('vehPurchaseDate').value || '',
+    odometerKm: odo, isDefault: $('vehIsDefault').checked };
   ensureVehicles(settings);
   let savedVehicle;
   if (editingVehicleId) {
     savedVehicle = getVehicle(editingVehicleId);
     if (!savedVehicle) { $('vehMessage').textContent = 'Vehicle not found.'; return; }
     Object.assign(savedVehicle, fields);
-    if (savedVehicle.id === settings.selectedVehicleId) syncLegacyFromVehicle(savedVehicle);
+    if (savedVehicle.id === settings.selectedVehicleId && isChargeableVehicle(savedVehicle)) syncLegacyFromVehicle(savedVehicle);
+    if (savedVehicle.id === settings.selectedVehicleId && !isChargeableVehicle(savedVehicle)) {
+      const otherEv = settings.vehicles.find((x) => x.id !== savedVehicle.id && isChargeableVehicle(x));
+      if (otherEv) { settings.selectedVehicleId = otherEv.id; formVehicleId = otherEv.id; syncLegacyFromVehicle(otherEv); }
+    }
   } else {
     savedVehicle = sanitizeVehicleRecord(Object.assign({ id: 'vehicle-' + Date.now() }, fields));
     settings.vehicles.push(savedVehicle);
-    settings.selectedVehicleId = savedVehicle.id;
-    formVehicleId = savedVehicle.id;
-    syncLegacyFromVehicle(savedVehicle);
+    if (isChargeableVehicle(savedVehicle)) {
+      settings.selectedVehicleId = savedVehicle.id;
+      formVehicleId = savedVehicle.id;
+      syncLegacyFromVehicle(savedVehicle);
+    }
   }
+  if (fields.isDefault) {
+    settings.vehicles.forEach((x) => { x.isDefault = x.id === savedVehicle.id; });
+  }
+  ensureVehicles(settings);
   const savedOk11 = saveAllOrWarn();
   scheduleDriveAutoSync();
   closeVehicleForm();
   try { fillSettings(); } catch (e2) {}
   renderAll();
   $('vehicleListMessage').textContent = !savedOk11 ? SAVE_FAIL_MSG : 'Vehicle saved: ' + savedVehicle.name + ' · ' +
-    fmtNum(Number(savedVehicle.batteryKwh)) + ' kWh. Already-saved sessions keep their original numbers.';
+    (isChargeableVehicle(savedVehicle) ? fmtNum(Number(savedVehicle.batteryKwh)) + ' kWh' : fuelLabel(savedVehicle.fuel)) +
+    '. Already-saved sessions keep their original numbers.';
+});
+
+// ---- My Garage (v3.30): vehicle records & document details ----
+function fuelLabel(fuel) {
+  return { electric: 'Electric', petrol: 'Petrol', diesel: 'Diesel', cng: 'CNG', hybrid: 'Hybrid' }[fuel] || 'Electric';
+}
+function garageRecordsFor(vehicleId) {
+  return (settings.garageRecords || []).filter((r) => r.vehicleId === vehicleId)
+    .slice().sort((a, b) => b.date.localeCompare(a.date));
+}
+function garageDocumentsFor(vehicleId) {
+  return (settings.garageDocuments || []).filter((d) => d.vehicleId === vehicleId)
+    .slice().sort((a, b) => (a.expiryDate || '9999').localeCompare(b.expiryDate || '9999'));
+}
+function dueBadge(dateStr) {
+  if (!dateStr || !isValidDateStr(dateStr)) return '';
+  const today = localDateStr(new Date());
+  const days = Math.round((Date.parse(dateStr + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+  if (days < 0) return '<span class="badge garage-overdue">Overdue ' + Math.abs(days) + 'd</span>';
+  if (days === 0) return '<span class="badge garage-soon">Due today</span>';
+  if (days <= 30) return '<span class="badge garage-soon">Due in ' + days + 'd</span>';
+  return '<span class="badge garage-ok">OK</span>';
+}
+function fmtGarageDate(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr + 'T00:00:00');
+  return isNaN(d) ? dateStr : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function garageNextDue(vehicleId) {
+  const items = [];
+  garageRecordsFor(vehicleId).forEach((r) => {
+    if (r.nextDueDate) items.push({ date: r.nextDueDate, label: r.type + ' due ' + fmtGarageDate(r.nextDueDate) });
+  });
+  garageDocumentsFor(vehicleId).forEach((d) => {
+    if (d.expiryDate) items.push({ date: d.expiryDate, label: d.type + ' expires ' + fmtGarageDate(d.expiryDate) });
+  });
+  if (!items.length) return '';
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  return '⏰ ' + items[0].label;
+}
+function openGarageVehicle(id) {
+  garageVehicleId = id;
+  garageTab = 'overview';
+  renderGarage();
+  const el = $('garageDetail');
+  if (el) try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+}
+function renderGarage() {
+  const detail = $('garageDetail');
+  if (!detail) return;
+  ensureVehicles(settings);
+  const v = garageVehicleId ? getVehicle(garageVehicleId) : null;
+  if (!v) { detail.classList.add('hidden'); return; }
+  detail.classList.remove('hidden');
+  $('garageDetailTitle').textContent = vehicleIcon(v.type) + ' ' + v.name;
+  $('garageDetailMeta').textContent = [(VEHICLE_LABELS[v.type] || v.type), fuelLabel(v.fuel),
+    v.plate || '', v.odometerKm != null ? fmtNum(v.odometerKm) + ' km' : '',
+    isChargeableVehicle(v) && v.batteryKwh ? fmtNum(Number(v.batteryKwh)) + ' kWh battery' :
+      (v.tankLitres ? fmtNum(v.tankLitres) + ' L tank' : ''),
+    v.purchaseDate ? 'Bought ' + fmtGarageDate(v.purchaseDate) : '',
+    v.isDefault ? '⭐ Default vehicle' : ''].filter(Boolean).join(' · ');
+  document.querySelectorAll('[data-garage-tab]').forEach((b) =>
+    b.classList.toggle('active', b.getAttribute('data-garage-tab') === garageTab));
+  $('garageOverview').classList.toggle('hidden', garageTab !== 'overview');
+  $('garageRecords').classList.toggle('hidden', garageTab !== 'records');
+  $('garageDocuments').classList.toggle('hidden', garageTab !== 'documents');
+  const records = garageRecordsFor(v.id);
+  const docs = garageDocumentsFor(v.id);
+  const total = records.reduce((a, r) => a + (Number(r.cost) || 0), 0);
+  const due = garageNextDue(v.id);
+  $('garageOverview').innerHTML =
+    '<div class="stats garage-stats">' +
+    '<div><span>Records</span><strong>' + records.length + '</strong></div>' +
+    '<div><span>Total record expense</span><strong>' + fmtMoney(total) + '</strong></div>' +
+    '<div><span>Documents</span><strong>' + docs.length + '</strong></div>' +
+    '<div><span>Charging sessions</span><strong>' +
+      sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length + '</strong></div>' +
+    '</div>' + (due ? '<p class="message">' + esc(due) + '</p>' :
+      '<p class="hint">No upcoming due date yet. Add a Service or Insurance record with a next due date.</p>');
+  $('garageRecordsTotal').innerHTML = '<strong>Total expense: ' + fmtMoney(total) + '</strong>' +
+    '<small> · ' + records.length + ' record' + (records.length === 1 ? '' : 's') + '</small>';
+  $('garageRecordList').innerHTML = records.length ? records.map((r) =>
+    '<div class="vehicle-card garage-item"><div class="vehicle-info">' +
+    '<strong>' + esc(r.type) + '</strong> ' + dueBadge(r.nextDueDate) +
+    '<small>' + esc(fmtGarageDate(r.date)) +
+    (r.odometerKm != null ? ' · ' + fmtNum(r.odometerKm) + ' km' : '') +
+    (r.cost != null ? ' · ' + fmtMoney(r.cost) : '') +
+    (r.nextDueDate ? '<br>Next due: ' + esc(fmtGarageDate(r.nextDueDate)) : '') +
+    (r.nextDueKm != null ? ' · at ' + fmtNum(r.nextDueKm) + ' km' : '') +
+    (r.notes ? '<br>' + esc(r.notes) : '') + '</small></div>' +
+    '<div class="vehicle-actions">' +
+    '<button type="button" class="secondary small" data-gr-edit="' + esc(r.id) + '">Edit</button>' +
+    '<button type="button" class="danger small" data-gr-delete="' + esc(r.id) + '">Delete</button></div></div>').join('')
+    : '<p class="hint">No records yet. Add service, insurance, tyre or repair details.</p>';
+  $('garageDocumentList').innerHTML = docs.length ? docs.map((d) =>
+    '<div class="vehicle-card garage-item"><div class="vehicle-info">' +
+    '<strong>📄 ' + esc(d.type) + '</strong> ' + dueBadge(d.expiryDate) +
+    '<small>' + (d.expiryDate ? 'Expires ' + esc(fmtGarageDate(d.expiryDate)) : 'No expiry date') +
+    (d.notes ? '<br>' + esc(d.notes) : '') +
+    (d.link ? '<br><a href="' + esc(d.link) + '" target="_blank" rel="noopener">Open document link</a>' : '') +
+    '</small></div><div class="vehicle-actions">' +
+    '<button type="button" class="secondary small" data-gd-edit="' + esc(d.id) + '">Edit</button>' +
+    '<button type="button" class="danger small" data-gd-delete="' + esc(d.id) + '">Delete</button></div></div>').join('')
+    : '<p class="hint">No document details yet. Add RC, Insurance or PUC expiry.</p>';
+  detail.querySelectorAll('[data-gr-edit]').forEach((b) =>
+    b.addEventListener('click', () => openGarageRecordForm(b.getAttribute('data-gr-edit'))));
+  detail.querySelectorAll('[data-gr-delete]').forEach((b) =>
+    b.addEventListener('click', () => deleteGarageRecord(b.getAttribute('data-gr-delete'))));
+  detail.querySelectorAll('[data-gd-edit]').forEach((b) =>
+    b.addEventListener('click', () => openGarageDocumentForm(b.getAttribute('data-gd-edit'))));
+  detail.querySelectorAll('[data-gd-delete]').forEach((b) =>
+    b.addEventListener('click', () => deleteGarageDocument(b.getAttribute('data-gd-delete'))));
+}
+function openGarageRecordForm(editId) {
+  editingGarageRecordId = editId || null;
+  const form = $('garageRecordForm');
+  form.classList.remove('hidden');
+  $('grMessage').textContent = '';
+  const r = editId ? (settings.garageRecords || []).find((x) => x.id === editId) : null;
+  $('garageRecordFormTitle').textContent = r ? 'Edit Record' : 'Add Record';
+  $('grSaveBtn').textContent = r ? 'Save Record' : 'Add Record';
+  $('grType').value = r ? r.type : 'Service';
+  $('grDate').value = r ? r.date : localDateStr(new Date());
+  $('grOdometerKm').value = r && r.odometerKm != null ? r.odometerKm : '';
+  $('grCost').value = r && r.cost != null ? r.cost : '';
+  $('grNextDueDate').value = r ? (r.nextDueDate || '') : '';
+  $('grNextDueKm').value = r && r.nextDueKm != null ? r.nextDueKm : '';
+  $('grNotes').value = r ? (r.notes || '') : '';
+  try { form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+}
+function deleteGarageRecord(id) {
+  const r = (settings.garageRecords || []).find((x) => x.id === id);
+  if (!r || !confirm('Delete this ' + r.type + ' record?')) return;
+  settings.garageRecords = settings.garageRecords.filter((x) => x.id !== id);
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync(); renderAll();
+  $('garageMessage').textContent = ok ? 'Record deleted.' : SAVE_FAIL_MSG;
+}
+function openGarageDocumentForm(editId) {
+  editingGarageDocumentId = editId || null;
+  const form = $('garageDocumentForm');
+  form.classList.remove('hidden');
+  $('gdMessage').textContent = '';
+  const d = editId ? (settings.garageDocuments || []).find((x) => x.id === editId) : null;
+  $('garageDocumentFormTitle').textContent = d ? 'Edit Document Details' : 'Add Document Details';
+  $('gdSaveBtn').textContent = d ? 'Save Document' : 'Add Document';
+  $('gdType').value = d ? d.type : 'Insurance';
+  $('gdExpiryDate').value = d ? (d.expiryDate || '') : '';
+  $('gdLink').value = d ? (d.link || '') : '';
+  $('gdNotes').value = d ? (d.notes || '') : '';
+  try { form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+}
+function deleteGarageDocument(id) {
+  const d = (settings.garageDocuments || []).find((x) => x.id === id);
+  if (!d || !confirm('Delete this ' + d.type + ' document detail?')) return;
+  settings.garageDocuments = settings.garageDocuments.filter((x) => x.id !== id);
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync(); renderAll();
+  $('garageMessage').textContent = ok ? 'Document detail deleted.' : SAVE_FAIL_MSG;
+}
+document.querySelectorAll('[data-garage-tab]').forEach((b) =>
+  b.addEventListener('click', () => { garageTab = b.getAttribute('data-garage-tab'); renderGarage(); }));
+if ($('garageBackBtn')) $('garageBackBtn').addEventListener('click', () => {
+  garageVehicleId = null; renderGarage(); window.scrollTo({ top: 0 });
+});
+if ($('garageAddRecordBtn')) $('garageAddRecordBtn').addEventListener('click', () => openGarageRecordForm(null));
+if ($('grCancelBtn')) $('grCancelBtn').addEventListener('click', () => $('garageRecordForm').classList.add('hidden'));
+if ($('garageRecordForm')) $('garageRecordForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!garageVehicleId || !getVehicle(garageVehicleId)) { $('grMessage').textContent = 'Open a vehicle first.'; return; }
+  const numOrNull = (id) => $(id).value === '' ? null : Number($(id).value);
+  const rec = sanitizeGarageRecord({ id: editingGarageRecordId || ('garage-record-' + Date.now()),
+    vehicleId: garageVehicleId, type: $('grType').value, date: $('grDate').value,
+    odometerKm: numOrNull('grOdometerKm'), cost: numOrNull('grCost'),
+    nextDueDate: $('grNextDueDate').value || '', nextDueKm: numOrNull('grNextDueKm'),
+    notes: $('grNotes').value.trim() });
+  if (!rec) { $('grMessage').textContent = 'Please enter a valid record date.'; return; }
+  if ((rec.cost != null && rec.cost < 0) || (rec.odometerKm != null && rec.odometerKm < 0)) {
+    $('grMessage').textContent = 'Cost and odometer cannot be negative.'; return;
+  }
+  ensureVehicles(settings);
+  if (editingGarageRecordId) {
+    settings.garageRecords = settings.garageRecords.map((x) => x.id === rec.id ? rec : x);
+  } else settings.garageRecords.push(rec);
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+  $('garageRecordForm').classList.add('hidden');
+  editingGarageRecordId = null;
+  renderAll();
+  $('garageMessage').textContent = ok ? rec.type + ' record saved.' : SAVE_FAIL_MSG;
+});
+if ($('garageAddDocumentBtn')) $('garageAddDocumentBtn').addEventListener('click', () => openGarageDocumentForm(null));
+if ($('gdCancelBtn')) $('gdCancelBtn').addEventListener('click', () => $('garageDocumentForm').classList.add('hidden'));
+if ($('garageDocumentForm')) $('garageDocumentForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!garageVehicleId || !getVehicle(garageVehicleId)) { $('gdMessage').textContent = 'Open a vehicle first.'; return; }
+  const link = $('gdLink').value.trim();
+  if (link && !/^https:\/\/[^\s]+$/i.test(link)) {
+    $('gdMessage').textContent = 'Document link must start with https:// or leave it blank.'; return;
+  }
+  const doc = sanitizeGarageDocument({ id: editingGarageDocumentId || ('garage-doc-' + Date.now()),
+    vehicleId: garageVehicleId, type: $('gdType').value,
+    expiryDate: $('gdExpiryDate').value || '', link: link, notes: $('gdNotes').value.trim() });
+  if (!doc) { $('gdMessage').textContent = 'Could not save document details.'; return; }
+  ensureVehicles(settings);
+  if (editingGarageDocumentId) {
+    settings.garageDocuments = settings.garageDocuments.map((x) => x.id === doc.id ? doc : x);
+  } else settings.garageDocuments.push(doc);
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+  $('garageDocumentForm').classList.add('hidden');
+  editingGarageDocumentId = null;
+  renderAll();
+  $('garageMessage').textContent = ok ? doc.type + ' document details saved.' : SAVE_FAIL_MSG;
 });
 function syncLocationChips() {
   document.querySelectorAll('[data-location-chip]').forEach((btn) =>
