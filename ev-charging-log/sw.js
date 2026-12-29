@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'ev-charging-log-v328';
+const CACHE = 'ev-charging-log-v329';
 const ASSETS = ['./', 'index.html', 'styles.css', 'script.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {

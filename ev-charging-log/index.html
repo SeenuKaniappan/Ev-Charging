@@ -312,7 +312,7 @@
         <tr><th scope="row">Charging reminder</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Scan receipt or screenshot</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">CSV export — opens in Excel &amp; Google Sheets</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
-        <tr><th scope="row">Automatic Google Drive backup<br><small>Connect once and choose your Google account</small></th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
+        <tr><th scope="row">Auto Backup (Google Drive)<br><small>Connect once and choose your Google account</small></th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">No ads for everyone in this app version</th><td><span class="cmp-yes" aria-label="Included">✓</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         </tbody>
       </table>
@@ -371,13 +371,18 @@
 
 
   <section class="card export-card" id="driveSyncCard">
-    <h2>🔄 Automatic Google Drive backup <span class="premium-badge">⭐ Premium</span></h2>
+    <h2>☁️ Auto Backup (Google Drive) <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint">⭐ Premium feature — free to test in this test version.</p>
-    <p class="hint">Connect once and choose your Google account. Every charging session you save, edit or delete will then update automatically in your own Google Drive (files: <strong>EV-Charging-Log-AutoSync.csv</strong> and <strong>EV-Charging-Log-Backup.json</strong>). On a new phone, connect the same Google account and tap <strong>Restore from Google Drive</strong> to get your records back. The app can access only the files it creates for this backup — not your other Drive files.</p>
+    <p class="hint">Connect once and choose your Google account. With Auto Backup ON, every charging session you save, edit or delete is backed up automatically to your own Google Drive (files: <strong>EV-Charging-Log-AutoSync.csv</strong> and <strong>EV-Charging-Log-Backup.json</strong>). On a new phone, connect the same Google account and tap <strong>Restore from Google Drive</strong> to get your records back. The app can access only the files it creates for this backup — not your other Drive files.</p>
+    <label class="toggle-row">
+      <span><strong>Auto Backup</strong> <small id="autoBackupStateText">ON</small></span>
+      <input type="checkbox" id="autoBackupToggle" class="toggle" checked aria-label="Auto Backup on or off">
+    </label>
+    <p id="driveLastBackup" class="message" role="status">Last backup: Not backed up yet</p>
     <p id="driveSyncStatus" class="message" role="status">Not connected.</p>
     <div class="actions drive-sync-actions">
       <button type="button" id="driveConnectBtn" class="primary">Connect Google Drive</button>
-      <button type="button" id="driveSyncNowBtn" class="secondary hidden">Sync now</button>
+      <button type="button" id="driveSyncNowBtn" class="secondary hidden">Backup now</button>
       <button type="button" id="driveRestoreBtn" class="secondary">⬆️ Restore from Google Drive</button>
       <button type="button" id="driveDisconnectBtn" class="secondary hidden">Disconnect</button>
     </div>
@@ -523,6 +528,7 @@
     <h2>🛡️ Backup &amp; Restore</h2>
     <p class="hint">Free for everyone. Backup saves all charging records, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
     <p id="backupStatus" class="message" role="status"></p>
+    <p id="autoBackupSettingsStatus" class="hint" role="status"></p>
     <div class="actions backup-actions">
       <button type="button" id="backupBtn" class="primary">⬇️ Backup my data</button>
       <button type="button" id="restoreBtn" class="secondary">⬆️ Restore from backup file</button>
@@ -581,7 +587,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.28</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.29</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

@@ -2977,7 +2977,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.28';
+const APP_VERSION = '3.29';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3883,7 +3883,10 @@ driveSyncState = {
   backupFileId: typeof driveSyncState.backupFileId === 'string' ? driveSyncState.backupFileId.slice(0, 200) : '',
   lastSyncedAt: isFinite(Number(driveSyncState.lastSyncedAt)) && Number(driveSyncState.lastSyncedAt) > 0
     ? Number(driveSyncState.lastSyncedAt) : 0,
-  pendingSync: driveSyncState.pendingSync === true
+  pendingSync: driveSyncState.pendingSync === true,
+  // v3.29: Auto Backup ON/OFF. Default ON for existing connected users
+  // (state saved before v3.29 has no such field).
+  autoBackupEnabled: driveSyncState.autoBackupEnabled !== false
 };
 let driveAccessToken = '';
 let driveTokenExpiresAt = 0;
@@ -3905,8 +3908,23 @@ function renderDriveSync() {
   const status = $('driveSyncStatus');
   if (!status) return;
   const connected = !!driveSyncState.connected;
+  const autoOn = driveSyncState.autoBackupEnabled !== false;
+  const toggle = $('autoBackupToggle');
+  if (toggle) toggle.checked = autoOn;
+  if ($('autoBackupStateText')) $('autoBackupStateText').textContent = autoOn ? 'ON' : 'OFF';
+  const lastText = driveSyncState.lastSyncedAt
+    ? 'Last backup: ' + fmtSyncTime(driveSyncState.lastSyncedAt)
+    : 'Last backup: Not backed up yet';
+  if ($('driveLastBackup')) $('driveLastBackup').textContent = lastText;
+  if ($('autoBackupSettingsStatus')) {
+    $('autoBackupSettingsStatus').textContent = connected
+      ? '☁️ Auto Backup (Google Drive): ' + (autoOn ? 'ON' : 'OFF') + ' · ' + lastText +
+        '. Manage it in Reports → Auto Backup.'
+      : '☁️ Auto Backup (Google Drive): Not connected · ' + lastText +
+        '. Connect it in Reports → Auto Backup.';
+  }
   if (isAndroidWebViewFileOrigin() && !connected) {
-    $('driveConnectBtn').textContent = 'Open web version for Drive sync';
+    $('driveConnectBtn').textContent = 'Open web version for Auto Backup';
   } else {
     $('driveConnectBtn').textContent = 'Connect Google Drive';
   }
@@ -3918,21 +3936,25 @@ function renderDriveSync() {
   }
   if (driveStatusOverride) { status.textContent = driveStatusOverride; return; }
   if (isAndroidWebViewFileOrigin() && !connected) {
-    status.textContent = 'Google Drive auto sync is not available inside this Android app yet because Google blocks sign-in in embedded WebViews. Use Manual Export below, or open the web version to connect Drive. Your phone data here does not automatically transfer to the web version; use Backup & Restore to move it.';
+    status.textContent = 'Auto Backup to Google Drive is not available inside this Android app yet because Google blocks sign-in in embedded WebViews. Use Manual Export below, or open the web version to connect Drive. Your phone data here does not automatically transfer to the web version; use Backup & Restore to move it.';
     return;
   }
   if (!connected) {
     status.textContent = 'Not connected. Tap Connect Google Drive and choose your Google account.';
     return;
   }
-  if (driveSyncInFlight) { status.textContent = 'Syncing to your Google Drive…'; return; }
-  if (driveSyncState.pendingSync) {
-    status.textContent = 'Connected. Sync pending — will retry automatically when internet / sign-in is available.' +
-      (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : '');
+  if (driveSyncInFlight) { status.textContent = 'Backing up to your Google Drive…'; return; }
+  if (!autoOn) {
+    status.textContent = 'Connected. Auto Backup is OFF — new changes will not back up automatically.' +
+      (driveSyncState.pendingSync ? ' Backup pending — tap Backup now, or turn Auto Backup ON.' : ' Tap Backup now anytime, or turn Auto Backup ON.');
     return;
   }
-  status.textContent = 'Connected ✅ Automatic Google Drive backup is ON.' +
-    (driveSyncState.lastSyncedAt ? ' Last synced: ' + fmtSyncTime(driveSyncState.lastSyncedAt) + '.' : ' First sync will happen now.');
+  if (driveSyncState.pendingSync) {
+    status.textContent = 'Connected. Backup pending — will retry automatically when internet / sign-in is available.';
+    return;
+  }
+  status.textContent = 'Connected ✅ Auto Backup is ON.' +
+    (driveSyncState.lastSyncedAt ? '' : ' First backup will happen now.');
 }
 function setDriveStatus(text) { driveStatusOverride = text || ''; renderDriveSync(); }
 
@@ -4115,8 +4137,8 @@ async function runDriveAutoSync() {
     saveDriveSyncState();
     const msg = String((err && err.message) || err || '');
     if (/popup|useragent|disallowed|gis_|token|interaction|access_denied/i.test(msg)) {
-      driveStatusOverride = 'Connected, but Google sign-in needs attention. Tap Sync now to reconnect' +
-        (window.AndroidExport ? ' — Google sign-in is blocked inside this Android app. Manual Export still works; Drive auto sync is available in the web version.' : '.');
+      driveStatusOverride = 'Connected, but Google sign-in needs attention. Tap Backup now to reconnect' +
+        (window.AndroidExport ? ' — Google sign-in is blocked inside this Android app. Manual Export still works; Auto Backup is available in the web version.' : '.');
     }
   } finally {
     driveSyncInFlight = false;
@@ -4130,6 +4152,9 @@ async function runDriveAutoSync() {
 
 function scheduleDriveAutoSync() {
   if (isAndroidWebViewFileOrigin()) return;
+  // v3.29: Auto Backup OFF means no automatic upload. Manual
+  // "Backup now" calls runDriveAutoSync directly and still works.
+  if (driveSyncState.autoBackupEnabled === false) return;
   if (!driveSyncState.connected || !effectiveDriveClientId()) return;
   driveSyncState.pendingSync = true;
   saveDriveSyncState();
@@ -4139,7 +4164,7 @@ function scheduleDriveAutoSync() {
 }
 
 async function connectDriveSync() {
-  if (isAndroidWebViewFileOrigin()) { window.open(HOSTED_APP_URL, '_blank'); setDriveStatus('Opened web version for Drive sync. Use Backup & Restore if you need to move phone data there. Manual Export below still works in this Android app.'); return; }
+  if (isAndroidWebViewFileOrigin()) { window.open(HOSTED_APP_URL, '_blank'); setDriveStatus('Opened web version for Auto Backup. Use Backup & Restore if you need to move phone data there. Manual Export below still works in this Android app.'); return; }
   setDriveStatus('Opening Google sign-in… choose your Google account and allow Drive access.');
   try {
     await requestDriveToken(true);
@@ -4148,11 +4173,11 @@ async function connectDriveSync() {
     driveStatusOverride = '';
     saveDriveSyncState();
     renderDriveSync();
-    runDriveAutoSync();
+    if (driveSyncState.autoBackupEnabled !== false) runDriveAutoSync();
   } catch (err) {
     const msg = String((err && err.message) || err || '');
     setDriveStatus(window.AndroidExport || /useragent|disallowed/i.test(msg)
-      ? 'Google sign-in could not open inside this Android app (Google blocks sign-in in embedded WebViews). Drive auto sync is available in the web version; Manual Export below still works.'
+      ? 'Google sign-in could not open inside this Android app (Google blocks sign-in in embedded WebViews). Auto Backup is available in the web version; Manual Export below still works.'
       : 'Google sign-in did not complete (' + msg + '). Check internet, then try Connect again. Manual Export below still works.');
   }
 }
@@ -4233,7 +4258,7 @@ async function restoreFromDrive() {
     if (!backup || !backup.totalInFile) {
       clearRestorePreview();
       const text = 'No EV Charging Log backup with records was found in this Google Drive account. ' +
-        'On your old phone, open the app, connect Google Drive and tap Sync now once, ' +
+        'On your old phone, open the app, connect Google Drive and tap Backup now once, ' +
         'then try Restore from Google Drive here. Your current records are unchanged.';
       msg.textContent = text;
       setDriveStatus(text);
@@ -4262,12 +4287,24 @@ $('driveSyncNowBtn').addEventListener('click', () => {
   driveStatusOverride = '';
   driveSyncState.pendingSync = true;
   saveDriveSyncState();
-  // Sync now is a user tap: allow interactive sign-in if silent fails.
+  // Backup now is a user tap: allow interactive sign-in if silent fails.
+  // Manual backup works even when Auto Backup is OFF.
   ensureDriveToken(false).catch(() => requestDriveToken(true))
     .then(() => runDriveAutoSync())
-    .catch(() => setDriveStatus('Reconnect needed: Google sign-in did not complete. Tap Sync now again, or Disconnect and Connect.'));
+    .catch(() => setDriveStatus('Reconnect needed: Google sign-in did not complete. Tap Backup now again, or Disconnect and Connect.'));
 });
 $('driveDisconnectBtn').addEventListener('click', disconnectDriveSync);
+if ($('autoBackupToggle')) $('autoBackupToggle').addEventListener('change', () => {
+  driveSyncState.autoBackupEnabled = $('autoBackupToggle').checked;
+  driveStatusOverride = '';
+  saveDriveSyncState();
+  if (!driveSyncState.autoBackupEnabled && driveSyncTimer) {
+    clearTimeout(driveSyncTimer); driveSyncTimer = null;
+  }
+  renderDriveSync();
+  // Turning ON with a connection backs up pending/latest changes.
+  if (driveSyncState.autoBackupEnabled && driveSyncState.connected) scheduleDriveAutoSync();
+});
 if ($('driveRestoreBtn')) $('driveRestoreBtn').addEventListener('click', restoreFromDrive);
 if ($('restoreDriveBtn')) $('restoreDriveBtn').addEventListener('click', restoreFromDrive);
 $('driveClientIdSaveBtn').addEventListener('click', () => {
@@ -4285,10 +4322,12 @@ $('driveClientIdSaveBtn').addEventListener('click', () => {
   renderDriveSync();
 });
 window.addEventListener('online', () => {
-  if (driveSyncState.connected && driveSyncState.pendingSync) runDriveAutoSync();
+  if (driveSyncState.connected && driveSyncState.pendingSync &&
+      driveSyncState.autoBackupEnabled !== false) runDriveAutoSync();
 });
 renderDriveSync();
-if (driveSyncState.connected && driveSyncState.pendingSync && effectiveDriveClientId()) {
+if (driveSyncState.connected && driveSyncState.pendingSync &&
+    driveSyncState.autoBackupEnabled !== false && effectiveDriveClientId()) {
   setTimeout(runDriveAutoSync, 1500);
 }
 
