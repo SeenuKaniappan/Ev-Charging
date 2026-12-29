@@ -366,11 +366,12 @@
   <section class="card export-card" id="driveSyncCard">
     <h2>🔄 Automatic Google Drive backup <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint">⭐ Premium feature — free to test in this test version.</p>
-    <p class="hint">Connect once and choose your Google account. Every charging session you save, edit or delete will then update automatically in your own Google Drive (file: <strong>EV-Charging-Log-AutoSync.csv</strong>). The app can access only the file it creates for this backup — not your other Drive files.</p>
+    <p class="hint">Connect once and choose your Google account. Every charging session you save, edit or delete will then update automatically in your own Google Drive (files: <strong>EV-Charging-Log-AutoSync.csv</strong> and <strong>EV-Charging-Log-Backup.json</strong>). On a new phone, connect the same Google account and tap <strong>Restore from Google Drive</strong> to get your records back. The app can access only the files it creates for this backup — not your other Drive files.</p>
     <p id="driveSyncStatus" class="message" role="status">Not connected.</p>
     <div class="actions drive-sync-actions">
       <button type="button" id="driveConnectBtn" class="primary">Connect Google Drive</button>
       <button type="button" id="driveSyncNowBtn" class="secondary hidden">Sync now</button>
+      <button type="button" id="driveRestoreBtn" class="secondary">⬆️ Restore from Google Drive</button>
       <button type="button" id="driveDisconnectBtn" class="secondary hidden">Disconnect</button>
     </div>
     <details id="driveSetupDetails" class="drive-setup">
@@ -517,7 +518,8 @@
     <p id="backupStatus" class="message" role="status"></p>
     <div class="actions backup-actions">
       <button type="button" id="backupBtn" class="primary">⬇️ Backup my data</button>
-      <button type="button" id="restoreBtn" class="secondary">⬆️ Restore from backup</button>
+      <button type="button" id="restoreBtn" class="secondary">⬆️ Restore from backup file</button>
+      <button type="button" id="restoreDriveBtn" class="secondary">☁️ Restore from Google Drive</button>
     </div>
     <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" aria-label="Choose backup file">
     <div id="restorePreview" class="restore-preview hidden">
@@ -572,7 +574,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.23</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.25</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

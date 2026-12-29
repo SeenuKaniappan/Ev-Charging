@@ -2829,7 +2829,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.24';
+const APP_VERSION = '3.25';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3400,6 +3400,121 @@ function parseBackupText(text) {
       : []
   };
 }
+
+// ---- Restore fallback: parse the AutoSync CSV (v3.25) ----
+// Older syncs (before v3.25) uploaded only EV-Charging-Log-AutoSync.csv.
+// Parse it back into sessions so Restore from Google Drive still works.
+// Pure text parsing: handles BOM, quoted cells, doubled quotes and CRLF.
+function parseCsvRows(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [], cell = '', inQuotes = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i++; }
+        else inQuotes = false;
+      } else cell += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell); cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell);
+  if (row.length > 1 || row[0] !== '') rows.push(row);
+  return rows;
+}
+function parseAutoSyncCsvText(text) {
+  const rows = parseCsvRows(text);
+  if (rows.length < 1) throw new Error('Google Drive backup file is empty.');
+  const header = rows[0].map((h) => String(h || '').trim());
+  const col = (name) => header.indexOf(name);
+  if (col('Date') === -1 || col('Start Battery %') === -1) {
+    throw new Error('Google Drive file is not an EV Charging Log backup.');
+  }
+  const numOrNull = (v) => {
+    const t = String(v == null ? '' : v).trim();
+    return t === '' || !isFinite(Number(t)) ? null : Number(t);
+  };
+  const unguard = (v) => {
+    const t = String(v == null ? '' : v);
+    // Undo the spreadsheet formula-injection guard added on export.
+    return /^'[=+\-@\t\r]/.test(t) ? t.slice(1) : t;
+  };
+  const vehiclesByName = {};
+  const vehicles = [];
+  const savedLocations = [];
+  const rawSessions = rows.slice(1).map((r) => {
+    const get = (name) => { const i = col(name); return i === -1 ? '' : (r[i] || ''); };
+    const vehicleName = unguard(get('Vehicle Snapshot') || get('Vehicle')).trim() || 'My Vehicle';
+    if (!vehiclesByName[vehicleName]) {
+      const v = {
+        id: 'vehicle-csv-' + (vehicles.length + 1),
+        name: vehicleName,
+        model: vehicleName,
+        type: 'car',
+        batteryKwh: numOrNull(get('Battery Capacity Snapshot (kWh)')) || undefined
+      };
+      vehiclesByName[vehicleName] = v;
+      vehicles.push(v);
+    }
+    const locationName = unguard(get('Location Name')).trim();
+    if (locationName && !savedLocations.some((x) => x.toLowerCase() === locationName.toLowerCase())) {
+      savedLocations.push(locationName);
+    }
+    const updatedMs = Date.parse(get('Updated At'));
+    const chargeRaw = String(get('Charging Type') || '').trim();
+    return {
+      id: String(get('Session ID') || '').trim() || undefined,
+      date: String(get('Date') || '').trim(),
+      startTime: String(get('Start Time') || '').trim(),
+      endTime: String(get('End Time') || '').trim() || null,
+      startSoc: numOrNull(get('Start Battery %')),
+      endSoc: numOrNull(get('End Battery %')),
+      location: String(get('Location') || '').trim().toLowerCase() === 'outside' ? 'outside' : 'home',
+      provider: unguard(get('Provider')).trim() || null,
+      chargeType: chargeRaw === 'Not sure' ? 'unsure' : (chargeRaw || null),
+      tariffUsed: numOrNull(get('Tariff (INR/unit)')),
+      unitsKwh: numOrNull(get('Units (kWh)')),
+      costInr: numOrNull(get('Cost (INR)')),
+      durationMin: numOrNull(get('Duration (min)')),
+      odometerKm: numOrNull(get('Odometer (km)')),
+      locationName: locationName,
+      latitude: numOrNull(get('Latitude')),
+      longitude: numOrNull(get('Longitude')),
+      chargedToFull: String(get('Charged to Full') || '').trim().toLowerCase() === 'yes',
+      unitsOverride: numOrNull(get('Actual Units Override (kWh)')),
+      totalCostOverride: numOrNull(get('Actual Total Cost Override (INR)')),
+      note: unguard(get('Note')),
+      vehicleId: vehiclesByName[vehicleName].id,
+      batteryKwhSnapshot: numOrNull(get('Battery Capacity Snapshot (kWh)')),
+      vehicleNameSnapshot: vehicleName,
+      chargingLossPct: numOrNull(get('Charging Loss %')),
+      batteryAddedKwh: numOrNull(get('Battery Energy Added (kWh)')),
+      consumedKwh: numOrNull(get('Electricity Consumed (kWh)')),
+      consumedEstimated: String(get('Consumed Is Estimated') || '').trim() === ''
+        ? null : String(get('Consumed Is Estimated')).trim().toLowerCase() === 'yes',
+      updatedAt: isFinite(updatedMs) ? updatedMs : undefined
+    };
+  });
+  return parseBackupText(JSON.stringify({
+    app: 'EV Charging Log',
+    backupVersion: BACKUP_SCHEMA_VERSION,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt: null,
+    vehicles: vehicles,
+    selectedVehicleId: vehicles.length ? vehicles[0].id : null,
+    sessions: rawSessions,
+    savedLocations: savedLocations
+  }));
+}
 // Work out what a restore would do, without changing anything.
 function planRestore(backup) {
   ensureVehicles(settings);
@@ -3480,6 +3595,29 @@ function clearRestorePreview() {
   $('restorePreview').classList.add('hidden');
   $('restoreFile').value = '';
 }
+
+function showRestorePreview(backup, sourceLabel) {
+  const msg = $('backupMessage');
+  const plan = planRestore(backup);
+  pendingRestore = { backup: backup, plan: plan };
+  const when = backup.exportedAt
+    ? new Date(backup.exportedAt).toLocaleString('en-IN',
+        { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : 'date not in file';
+  const vehicle = backup.vehicles && backup.vehicles.length
+    ? backup.vehicles.map((v) => v.name).join(', ')
+    : (backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file');
+  $('restorePreviewText').textContent =
+    'Backup from ' + (sourceLabel || 'backup file') + ' · ' + when + ' · Vehicle: ' + vehicle + ' · ' +
+    backup.totalInFile + ' records in backup · ' + plan.toAdd.length + ' new · ' +
+    plan.duplicateCount + ' duplicates (will be skipped)' +
+    (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
+  // Only pre-tick settings restore when this phone has no saved settings.
+  $('restoreSettingsCheck').checked = !hadSavedSettings && !!backup.settings;
+  $('restorePreview').classList.remove('hidden');
+  msg.textContent = 'Check the details above, then tap "Add records from backup". Nothing is changed yet.';
+  try { $('restorePreview').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+}
 async function onRestoreFileChosen() {
   const input = $('restoreFile');
   const msg = $('backupMessage');
@@ -3495,24 +3633,7 @@ async function onRestoreFileChosen() {
           reader.readAsText(file);
         });
     const backup = parseBackupText(text);
-    const plan = planRestore(backup);
-    pendingRestore = { backup: backup, plan: plan };
-    const when = backup.exportedAt
-      ? new Date(backup.exportedAt).toLocaleString('en-IN',
-          { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
-      : 'date not in file';
-    const vehicle = backup.vehicles && backup.vehicles.length
-      ? backup.vehicles.map((v) => v.name).join(', ')
-      : (backup.settings ? (backup.settings.carName || backup.settings.carModel) : 'not in file');
-    $('restorePreviewText').textContent =
-      'Backup from ' + when + ' · Vehicle: ' + vehicle + ' · ' +
-      backup.totalInFile + ' records in file · ' + plan.toAdd.length + ' new · ' +
-      plan.duplicateCount + ' duplicates (will be skipped)' +
-      (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
-    // Only pre-tick settings restore when this phone has no saved settings.
-    $('restoreSettingsCheck').checked = !hadSavedSettings && !!backup.settings;
-    $('restorePreview').classList.remove('hidden');
-    msg.textContent = 'Check the details above, then tap "Add records from backup". Nothing is changed yet.';
+    showRestorePreview(backup, 'backup file');
   } catch (err) {
     clearRestorePreview();
     msg.textContent = (err && err.message) ||
@@ -3581,7 +3702,10 @@ showRecoveryBannerIfNeeded();
 
 
 // ---- Auto Sync to Google Drive (GIS token client, drive.file scope) ----
-// One CSV file in the USER'S OWN Drive, updated after every session change.
+// Two files in the USER'S OWN Drive, updated after every session change:
+// the AutoSync CSV (for Sheets) and a full JSON backup (for Restore from
+// Google Drive on a new phone). drive.file scope only: the app can access
+// only files it created itself.
 // v3.21: built-in Web Client ID (project ev-charging-log-support, External /
 // In production, drive.file only) so normal users just tap Connect and
 // choose their Google account. A saved custom clientId (Advanced override)
@@ -3589,6 +3713,7 @@ showRecoveryBannerIfNeeded();
 // Manual Export above remains available with no sign-in at all.
 const DRIVE_SYNC_KEY = 'evChargingLog.driveAutoSync.v2';
 const DRIVE_SYNC_FILENAME = 'EV-Charging-Log-AutoSync.csv';
+const DRIVE_BACKUP_FILENAME = 'EV-Charging-Log-Backup.json';
 const HOSTED_APP_URL = 'https://evcharginglog.github.io/Ev-Charging/ev-charging-log/';
 function isAndroidWebViewFileOrigin() {
   return location.protocol === 'file:' || !!window.AndroidExport || !!window.AndroidBilling || !!window.AndroidReminder;
@@ -3605,6 +3730,7 @@ driveSyncState = {
   clientId: typeof driveSyncState.clientId === 'string' ? driveSyncState.clientId.slice(0, 200) : '',
   connected: driveSyncState.connected === true,
   fileId: typeof driveSyncState.fileId === 'string' ? driveSyncState.fileId.slice(0, 200) : '',
+  backupFileId: typeof driveSyncState.backupFileId === 'string' ? driveSyncState.backupFileId.slice(0, 200) : '',
   lastSyncedAt: isFinite(Number(driveSyncState.lastSyncedAt)) && Number(driveSyncState.lastSyncedAt) > 0
     ? Number(driveSyncState.lastSyncedAt) : 0,
   pendingSync: driveSyncState.pendingSync === true
@@ -3722,37 +3848,60 @@ async function driveFetch(url, options) {
   return resp;
 }
 
-async function findDriveSyncFile() {
-  const q = encodeURIComponent("name='" + DRIVE_SYNC_FILENAME + "' and trashed=false");
+async function findDriveFileByName(name) {
+  const q = encodeURIComponent("name='" + name + "' and trashed=false");
   const resp = await driveFetch(
-    'https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name,modifiedTime)&spaces=drive',
+    'https://www.googleapis.com/drive/v3/files?q=' + q +
+      '&fields=files(id,name,modifiedTime)&spaces=drive&orderBy=modifiedTime desc',
     { method: 'GET' }
   );
   if (!resp.ok) throw new Error('drive_list_' + resp.status);
   const data = await resp.json();
-  return (data.files && data.files[0] && data.files[0].id) || '';
+  return (data.files && data.files[0]) || null;
+}
+async function findDriveSyncFile() {
+  const f = await findDriveFileByName(DRIVE_SYNC_FILENAME);
+  return (f && f.id) || '';
+}
+async function downloadDriveFileText(name, knownFileId) {
+  let fileId = knownFileId || '';
+  if (!fileId) {
+    const f = await findDriveFileByName(name);
+    fileId = (f && f.id) || '';
+  }
+  if (!fileId) return null;
+  const resp = await driveFetch(
+    'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media',
+    { method: 'GET' }
+  );
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new Error('drive_download_' + resp.status);
+  return { fileId: fileId, text: await resp.text() };
 }
 
-async function uploadDriveSyncCsv(csv) {
-  let fileId = driveSyncState.fileId || '';
-  if (!fileId) fileId = await findDriveSyncFile();
+async function uploadDriveFile(name, content, mimeType, stateKey) {
+  let fileId = driveSyncState[stateKey] || '';
+  if (!fileId) {
+    const f = await findDriveFileByName(name);
+    fileId = (f && f.id) || '';
+  }
   if (fileId) {
     const resp = await driveFetch(
       'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(fileId) + '?uploadType=media',
-      { method: 'PATCH', headers: { 'Content-Type': 'text/csv; charset=utf-8' }, body: csv }
+      { method: 'PATCH', headers: { 'Content-Type': mimeType + '; charset=utf-8' }, body: content }
     );
-    if (resp.ok) { driveSyncState.fileId = fileId; return fileId; }
+    if (resp.ok) { driveSyncState[stateKey] = fileId; return fileId; }
     if (resp.status !== 404) throw new Error('drive_update_' + resp.status);
-    driveSyncState.fileId = ''; // file was deleted in Drive — recreate below
+    driveSyncState[stateKey] = ''; // file was deleted in Drive — recreate below
   }
   const boundary = 'evcharginglog' + Date.now();
   const body =
     '--' + boundary + '\r\n' +
     'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-    JSON.stringify({ name: DRIVE_SYNC_FILENAME, mimeType: 'text/csv' }) + '\r\n' +
+    JSON.stringify({ name: name, mimeType: mimeType }) + '\r\n' +
     '--' + boundary + '\r\n' +
-    'Content-Type: text/csv; charset=UTF-8\r\n\r\n' +
-    csv + '\r\n' +
+    'Content-Type: ' + mimeType + '; charset=UTF-8\r\n\r\n' +
+    content + '\r\n' +
     '--' + boundary + '--';
   const resp = await driveFetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
@@ -3760,8 +3909,11 @@ async function uploadDriveSyncCsv(csv) {
   );
   if (!resp.ok) throw new Error('drive_create_' + resp.status);
   const data = await resp.json();
-  driveSyncState.fileId = data.id || '';
-  return driveSyncState.fileId;
+  driveSyncState[stateKey] = data.id || '';
+  return driveSyncState[stateKey];
+}
+async function uploadDriveSyncCsv(csv) {
+  return uploadDriveFile(DRIVE_SYNC_FILENAME, csv, 'text/csv', 'fileId');
 }
 
 async function runDriveAutoSync() {
@@ -3775,7 +3927,36 @@ async function runDriveAutoSync() {
   driveStatusOverride = '';
   renderDriveSync();
   try {
+    if (!sessions.length) {
+      // Empty-phone guard (v3.25): never overwrite a Drive backup that has
+      // records with an empty app. Prompt Restore instead.
+      let driveCount = 0;
+      try {
+        const dl = await downloadDriveFileText(DRIVE_BACKUP_FILENAME, driveSyncState.backupFileId);
+        if (dl) {
+          driveSyncState.backupFileId = dl.fileId;
+          driveCount = parseBackupText(dl.text).sessions.length;
+        } else {
+          const dlCsv = await downloadDriveFileText(DRIVE_SYNC_FILENAME, driveSyncState.fileId);
+          if (dlCsv) {
+            driveSyncState.fileId = dlCsv.fileId;
+            driveCount = parseAutoSyncCsvText(dlCsv.text).sessions.length;
+          }
+        }
+      } catch (e) { /* unreadable Drive backup: still do not overwrite */ }
+      driveSyncState.pendingSync = false;
+      saveDriveSyncState();
+      driveStatusOverride = driveCount > 0
+        ? 'Connected ✅ Google Drive backup has ' + driveCount + ' record' +
+          (driveCount === 1 ? '' : 's') + ', but this phone is empty. ' +
+          'Tap "Restore from Google Drive" to bring them back. Nothing was overwritten.'
+        : 'Connected ✅ No records on this phone yet, so nothing was uploaded. ' +
+          'Add a charging session, or tap "Restore from Google Drive" if your backup is in Drive.';
+      return;
+    }
     await uploadDriveSyncCsv(buildSessionsCsv(sessions));
+    await uploadDriveFile(DRIVE_BACKUP_FILENAME,
+      JSON.stringify(buildBackupObject(), null, 2), 'application/json', 'backupFileId');
     driveSyncState.pendingSync = false;
     driveSyncState.lastSyncedAt = Date.now();
     saveDriveSyncState();
@@ -3832,6 +4013,7 @@ function disconnectDriveSync() {
   driveTokenExpiresAt = 0;
   driveSyncState.connected = false;
   driveSyncState.fileId = '';
+  driveSyncState.backupFileId = '';
   driveSyncState.pendingSync = false;
   driveSyncState.lastSyncedAt = 0;
   driveStatusOverride = '';
@@ -3844,6 +4026,87 @@ function disconnectDriveSync() {
   } catch (e) { /* already disconnected locally */ }
 }
 
+
+// ---- Restore from Google Drive (v3.25) ----
+// Downloads EV-Charging-Log-Backup.json from the user's own Drive (created
+// by Auto Sync). Older syncs have only the AutoSync CSV, so fall back to
+// parsing that. Merge-only via the same preview/confirm as file restore:
+// adds new records, skips duplicates, never deletes current records.
+let driveRestoreInFlight = false;
+async function restoreFromDrive() {
+  const msg = $('backupMessage');
+  if (driveRestoreInFlight) return;
+  if (isAndroidWebViewFileOrigin()) {
+    msg.textContent = 'Restore from Google Drive is available in the web version. ' +
+      'Open ' + HOSTED_APP_URL + ' in your browser, connect Google Drive, then tap Restore from Google Drive. ' +
+      'Restore from backup file still works here.';
+    setDriveStatus('Opened web version for Drive restore. Restore from backup file still works in this Android app.');
+    try { window.open(HOSTED_APP_URL, '_blank'); } catch (e) {}
+    return;
+  }
+  driveRestoreInFlight = true;
+  const btns = [$('restoreDriveBtn'), $('driveRestoreBtn')].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    if (!driveSyncState.connected) {
+      setDriveStatus('Opening Google sign-in… choose the same Google account you used for backup.');
+      msg.textContent = 'Opening Google sign-in… choose the same Google account you used for backup.';
+      await requestDriveToken(true);
+      driveSyncState.connected = true;
+      saveDriveSyncState();
+    } else {
+      // User tap: silent token first, interactive sign-in if needed.
+      await ensureDriveToken(false).catch(() => requestDriveToken(true));
+    }
+    driveStatusOverride = '';
+    renderDriveSync();
+    msg.textContent = 'Checking your Google Drive backup…';
+    setDriveStatus('Checking your Google Drive backup…');
+    let backup = null;
+    let source = 'Google Drive';
+    const dlJson = await downloadDriveFileText(DRIVE_BACKUP_FILENAME, driveSyncState.backupFileId);
+    if (dlJson) {
+      driveSyncState.backupFileId = dlJson.fileId;
+      try { backup = parseBackupText(dlJson.text); } catch (e) { backup = null; }
+      if (backup && backup.sessions.length) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
+      else backup = null; // empty/unreadable JSON: try the CSV below
+    }
+    if (!backup) {
+      const dlCsv = await downloadDriveFileText(DRIVE_SYNC_FILENAME, driveSyncState.fileId);
+      if (dlCsv) {
+        driveSyncState.fileId = dlCsv.fileId;
+        backup = parseAutoSyncCsvText(dlCsv.text);
+        source = 'Google Drive (' + DRIVE_SYNC_FILENAME + ')';
+      }
+    }
+    saveDriveSyncState();
+    if (!backup || !backup.totalInFile) {
+      clearRestorePreview();
+      const text = 'No EV Charging Log backup with records was found in this Google Drive account. ' +
+        'On your old phone, open the app, connect Google Drive and tap Sync now once, ' +
+        'then try Restore from Google Drive here. Your current records are unchanged.';
+      msg.textContent = text;
+      setDriveStatus(text);
+      return;
+    }
+    driveStatusOverride = '';
+    renderDriveSync();
+    showRestorePreview(backup, source);
+    // The preview lives in Settings > Backup & Restore; bring user to it.
+    try { showScreen('settings'); } catch (e) {}
+    try { $('restorePreview').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  } catch (err) {
+    const m = String((err && err.message) || err || '');
+    const text = /popup|useragent|disallowed|gis_|token|interaction|access_denied/i.test(m)
+      ? 'Google sign-in did not complete. Tap Restore from Google Drive again and choose your Google account. Your current records are unchanged.'
+      : 'Restore from Google Drive did not work (' + m + '). Check internet and try again. Your current records are unchanged.';
+    msg.textContent = text;
+    setDriveStatus(text);
+  } finally {
+    driveRestoreInFlight = false;
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
 $('driveConnectBtn').addEventListener('click', connectDriveSync);
 $('driveSyncNowBtn').addEventListener('click', () => {
   driveStatusOverride = '';
@@ -3855,6 +4118,8 @@ $('driveSyncNowBtn').addEventListener('click', () => {
     .catch(() => setDriveStatus('Reconnect needed: Google sign-in did not complete. Tap Sync now again, or Disconnect and Connect.'));
 });
 $('driveDisconnectBtn').addEventListener('click', disconnectDriveSync);
+if ($('driveRestoreBtn')) $('driveRestoreBtn').addEventListener('click', restoreFromDrive);
+if ($('restoreDriveBtn')) $('restoreDriveBtn').addEventListener('click', restoreFromDrive);
 $('driveClientIdSaveBtn').addEventListener('click', () => {
   const value = $('driveClientId').value.trim();
   driveSyncState.clientId = value;
