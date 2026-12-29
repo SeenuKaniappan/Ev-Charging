@@ -3071,7 +3071,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.31';
+const APP_VERSION = '3.32';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5061,14 +5061,13 @@ function tripSummaryHtml() {
     '<div><span>Avg cost / km</span><strong>' + (m.costPerKm != null ? fmtMoney(m.costPerKm) + '/km' : '—') + '</strong></div>' +
     '</div><p class="hint">Estimated refill cost including charging loss, at your home rate.</p></div>';
 }
-function tripCardHtml(t, sample) {
+function tripCardHtml(t) {
   const c = tripCalc(t);
   const v = getVehicle(t.vehicleId);
   const route = (t.fromPlace || t.toPlace)
     ? esc(t.fromPlace || '—') + ' → ' + esc(t.toPlace || '—') : 'Trip';
-  return '<div class="vehicle-item garage-item' + (sample ? ' trip-sample' : '') + '">' +
+  return '<div class="vehicle-item garage-item">' +
     '<div class="vehicle-info"><strong>🛣️ ' + route + '</strong>' +
-    (sample ? ' <span class="badge">Sample</span>' : '') +
     '<small>' + fmtDate(t.date) + (t.purpose ? ' · ' + esc(t.purpose) : '') +
     (v ? ' · ' + esc(v.name) : '') + '</small>' +
     '<small><strong>' + fmtNum(c.distanceKm) + ' km</strong> · ' + fmtNum(c.batteryUsedPct) +
@@ -5082,9 +5081,9 @@ function tripCardHtml(t, sample) {
     ' · ' + fmtNum(t.startOdometerKm) + ' → ' + fmtNum(t.endOdometerKm) + ' km · ₹' +
     fmtNum(c.rate) + '/unit</small>' +
     (t.notes ? '<small>' + esc(t.notes) + '</small>' : '') + '</div>' +
-    (sample ? '' : '<div class="vehicle-actions">' +
+    '<div class="vehicle-actions">' +
       '<button type="button" class="secondary small" data-trip-edit="' + esc(t.id) + '">Edit</button>' +
-      '<button type="button" class="danger small" data-trip-delete="' + esc(t.id) + '">Delete</button></div>') +
+      '<button type="button" class="danger small" data-trip-delete="' + esc(t.id) + '">Delete</button></div>' +
     '</div>';
 }
 function renderTrips() {
@@ -5097,18 +5096,10 @@ function renderTrips() {
   if (reportsEl) reportsEl.innerHTML = tripSummaryHtml();
   const trips = sortedTrips();
   if (!trips.length) {
-    const sampleVehicle = settings.vehicles.find(isChargeableVehicle) || settings.vehicles[0];
-    const sample = { id: 'sample', vehicleId: sampleVehicle ? sampleVehicle.id : '',
-      date: localDateStr(), fromPlace: 'Kanchipuram', toPlace: 'Chennai', purpose: 'Office',
-      startOdometerKm: 19598, endOdometerKm: 19677, startSoc: 97, endSoc: 80,
-      chargedDuringPct: 0, notes: 'Sample only — your real trips will show here.',
-      batteryKwhSnapshot: 45, rateUsed: Number(settings.homeTariff || 11.28),
-      chargingLossPct: Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10) };
-    listEl.innerHTML = '<p class="hint">No trips yet. Tap Add Trip after your drive. Sample trip:</p>' +
-      tripCardHtml(sample, true);
+    listEl.innerHTML = '<p class="hint">No trips yet. Tap Add Trip after your drive.</p>';
     return;
   }
-  listEl.innerHTML = trips.map((t) => tripCardHtml(t, false)).join('');
+  listEl.innerHTML = trips.map((t) => tripCardHtml(t)).join('');
   listEl.querySelectorAll('[data-trip-edit]').forEach((btn) =>
     btn.addEventListener('click', () => openTripForm(btn.getAttribute('data-trip-edit'))));
   listEl.querySelectorAll('[data-trip-delete]').forEach((btn) =>

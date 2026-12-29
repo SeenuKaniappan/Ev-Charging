@@ -276,6 +276,5 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .bottom-nav button small{font-size:9px;white-space:nowrap}
 .trip-summary-card{background:linear-gradient(135deg,#123c47,#0d2b38);border:1px solid var(--line);border-radius:18px;padding:14px;margin:10px 0}
 .trip-summary-card .stats{margin-top:8px}
-.trip-sample{opacity:.92;border-style:dashed}
 #tripForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
 #exportTripsBtn{margin-top:12px}
