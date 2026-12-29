@@ -68,6 +68,7 @@ button{font:inherit;cursor:pointer}
 .stats>div{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:13px;min-height:74px}
 .stats span{display:block;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8fc9b8;font-weight:700}
 .stats strong{display:block;font-size:21px;margin-top:5px;word-break:break-word}
+.stats .stat-source{display:block;font-size:11px;color:var(--muted);font-weight:700;margin-top:2px}
 .month-chart{display:flex;align-items:flex-end;gap:8px;height:150px;background:var(--card2);
   border:1px solid var(--line);border-radius:16px;padding:14px 12px 10px}
 .chart-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:5px;min-width:0}

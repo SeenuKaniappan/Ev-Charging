@@ -1169,6 +1169,28 @@ window.__evReminderSnoozed = function (sessionId, fireAt) {
   }
 };
 
+// Auto-populate (v3.34): latest known odometer/battery for a vehicle from
+// its last trip end or last charging session, whichever is newer. Values
+// are only pre-filled in forms and stay editable; edits never use this.
+function lastSessionForVehicle(vehicleId) {
+  return sessions.filter((x) => (x.vehicleId || settings.selectedVehicleId) === vehicleId)
+    .slice().sort((a, b) => ((b.date || '') + (b.startTime || '')).localeCompare((a.date || '') + (a.startTime || '')))[0] || null;
+}
+function latestVehicleState(vehicleId) {
+  const cands = [];
+  const lt = (settings.trips || []).filter((t) => t.vehicleId === vehicleId)
+    .slice().sort((a, b) => (b.date + '|' + (b.createdAt || 0)).localeCompare(a.date + '|' + (a.createdAt || 0)))[0];
+  if (lt) cands.push({ odo: lt.endOdometerKm, soc: lt.endSoc, source: 'trip',
+    ts: lt.createdAt || Date.parse(lt.date + 'T23:59:00') || 0 });
+  const ls = lastSessionForVehicle(vehicleId);
+  if (ls) cands.push({ odo: ls.odometerKm,
+    soc: ls.endSoc != null ? ls.endSoc : ls.startSoc, source: 'charging',
+    ts: Date.parse(ls.date + 'T' + (ls.endTime || ls.startTime || '00:00') + ':00') || 0 });
+  cands.sort((a, b) => (b.ts - a.ts) || ((b.odo || 0) - (a.odo || 0)));
+  if (cands.length) return cands[0];
+  const v = getVehicle(vehicleId);
+  return { odo: v && v.odometerKm != null ? v.odometerKm : '', soc: '', source: 'vehicle' };
+}
 function periodTotals(rows) {
   const odoMap = odometerStats();
   let km = 0, costForKm = 0;
@@ -1194,14 +1216,40 @@ function filteredByVehicle(rows, filter) {
   if (!f || f === 'all') return rows;
   return rows.filter((s) => (s.vehicleId || settings.selectedVehicleId) === f);
 }
+// Trips fallback (v3.34): Total km / Avg cost per km normally need km
+// between two charging sessions. With fewer than 2 sessions that is
+// unknown, so use the period's Trips totals instead (labelled "from
+// Trips"). When charging-derived km exists it wins — never add both,
+// that would double-count the same driving.
+function tripPeriodTotals(prefix, filter) {
+  const f = filter === undefined ? vehicleFilter : filter;
+  const list = (settings.trips || []).filter((t) => t.date && t.date.startsWith(prefix) &&
+    (!f || f === 'all' || (t.vehicleId || settings.selectedVehicleId) === f));
+  let km = 0, cost = 0;
+  list.forEach((t) => { const c = tripCalc(t); if (c.distanceKm > 0) { km += c.distanceKm; cost += c.estCost; } });
+  return { count: list.length, km: km > 0 ? round2(km) : null, cost: round2(cost),
+    costPerKm: km > 0 ? round2(cost / km) : null };
+}
+function withTripKmFallback(totals, prefix, filter) {
+  if (totals.km != null) { totals.kmSource = 'charging'; return totals; }
+  const tt = tripPeriodTotals(prefix, filter);
+  if (tt.km != null) {
+    totals.km = tt.km;
+    totals.costForKm = tt.cost;
+    totals.costPerKm = tt.costPerKm;
+    totals.kmSource = 'trips';
+  } else totals.kmSource = null;
+  return totals;
+}
 function monthTotals(year, month, filter) {
   const key = monthKey(year, month);
-  return periodTotals(filteredByVehicle(
-    sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null), filter));
+  return withTripKmFallback(periodTotals(filteredByVehicle(
+    sessions.filter((s) => s.date && s.date.startsWith(key) && s.costInr != null), filter)), key, filter);
 }
 function yearTotals(year, filter) {
-  return periodTotals(filteredByVehicle(
-    sessions.filter((s) => s.date && s.date.startsWith(String(year) + '-') && s.costInr != null), filter));
+  return withTripKmFallback(periodTotals(filteredByVehicle(
+    sessions.filter((s) => s.date && s.date.startsWith(String(year) + '-') && s.costInr != null), filter)),
+    String(year) + '-', filter);
 }
 function petrolMileageForVehicle(vehicle) {
   // Per-vehicle mileage wins; otherwise type default from Settings
@@ -1258,6 +1306,10 @@ function renderSummary() {
   const cpk = t.costPerKm != null ? fmtMoney(t.costPerKm) + '/km' : '—';
   $('statCostPerKm').textContent = cpk;
   $('reportCostPerKm').textContent = cpk;
+  const kmSourceText = t.kmSource === 'trips' ? 'from Trips' : '';
+  if ($('statKmSource')) $('statKmSource').textContent = kmSourceText;
+  if ($('statCostPerKmSource')) $('statCostPerKmSource').textContent = kmSourceText;
+  if ($('reportCostPerKmSource')) $('reportCostPerKmSource').textContent = kmSourceText;
   // Savings estimate only when odometer distance is known; assumption stated.
   if (t.km != null && t.km > 0) {
     // All-vehicles: vehicle-wise savings (car/scooter mileages differ);
@@ -1266,6 +1318,14 @@ function renderSummary() {
       x.date.startsWith(monthKey(viewYear, viewMonth)) && x.costInr != null);
     const byVeh = petrolSavingsByVehicle(vehicleFilter === 'all' ? monthRows
       : monthRows.filter((x) => (x.vehicleId || settings.selectedVehicleId) === vehicleFilter));
+    if (t.kmSource === 'trips' && !byVeh.parts.length) {
+      // Distance from Trips: savings from trip km + estimated trip cost.
+      const v = filterVehicle || getVehicle(settings.selectedVehicleId);
+      const ps = petrolSavings(t.km, t.costForKm, v);
+      byVeh.parts = [{ vehicle: v || { name: 'Vehicle' }, km: t.km, evCost: t.costForKm,
+        petrolCost: ps.petrolCost, saved: ps.saved, mileage: ps.mileage }];
+      byVeh.saved = ps.saved;
+    }
     const saved = byVeh.saved;
     $('savingsValue').textContent = saved >= 0
       ? '₹' + Math.round(saved).toLocaleString('en-IN') + ' saved'
@@ -1274,7 +1334,8 @@ function renderSummary() {
       fmtNum(Number(settings.petrolPriceInr) || 105) + '/litre): ' +
       byVeh.parts.map((x) => x.vehicle.name + ' ' + x.km.toLocaleString('en-IN') + ' km at ' +
         fmtNum(x.mileage) + ' km/litre = ₹' + Math.round(x.petrolCost).toLocaleString('en-IN') +
-        ' petrol vs ' + fmtMoney(x.evCost) + ' EV').join('; ') + '.';
+        ' petrol vs ' + fmtMoney(x.evCost) + ' EV').join('; ') +
+      (t.kmSource === 'trips' ? '. Distance and EV cost from Trips (estimated).' : '.');
   } else {
     $('savingsValue').textContent = 'Add kilometre readings';
     $('savingsNote').textContent = 'Add vehicle kilometre readings in charging entries to see your estimated petrol savings here.';
@@ -1544,21 +1605,15 @@ function resetForm() {
   $('startTime').value = localTimeStr(d);
   clearFieldErrors();
   $('endTime').value = '';
-  $('startSoc').value = '';
   $('endSoc').value = '';
   $('endSoc').disabled = false;
-  $('location').value = 'home';
   providerTouched = false;
   chargeTypeTouched = false;
   pickedLat = null;
   pickedLng = null;
-  setProvider('Home');
   chargerPowerTouched = false;
-  setChargeType('AC');
-  applyDefaultChargerPower();
   $('chargedToFull').checked = false;
-  $('odometerKm').value = '';
-  $('locationName').value = '';
+  applyChargingAutoFill();
   $('unitsOverride').value = '';
   $('totalCostOverride').value = '';
   $('note').value = '';
@@ -1568,6 +1623,35 @@ function resetForm() {
   $('moreDetails').open = false;
   resetReminderForm();
   renderSavedLocations();
+}
+// Pre-fill a NEW charging entry from the last trip/session for the chosen
+// vehicle: start battery % and odometer, plus last place/provider/charger
+// type & power. Everything stays editable. Never called while editing.
+function applyChargingAutoFill() {
+  if (editingId != null) return;
+  const state = latestVehicleState(formVehicleId);
+  $('startSoc').value = state.soc != null && state.soc !== '' ? state.soc : '';
+  $('odometerKm').value = state.odo != null && state.odo !== '' ? state.odo : '';
+  const ls = lastSessionForVehicle(formVehicleId);
+  if (ls) {
+    $('location').value = ls.location === 'outside' ? 'outside' : 'home';
+    setProvider(ls.provider || ($('location').value === 'home' ? 'Home' : ''));
+    $('providerOther').value = ls.providerOther || '';
+    syncProviderOther();
+    $('locationName').value = ls.locationName || '';
+    setChargeType(ls.chargeType || ($('location').value === 'home' ? 'AC' : 'unsure'));
+    if (ls.chargerPowerKw != null) setChargerPowerFromSession(ls);
+    else if (chargeType === 'AC') applyDefaultChargerPower();
+    else { chargerPowerChoice = 'unsure'; renderChargerPowerChips(); }
+  } else {
+    $('location').value = 'home';
+    setProvider('Home');
+    $('providerOther').value = '';
+    $('locationName').value = '';
+    setChargeType('AC');
+    applyDefaultChargerPower();
+  }
+  if (typeof syncLocationChips === 'function') syncLocationChips();
 }
 function startEdit(id) {
   const s = sessions.find((x) => String(x.id) === String(id));
@@ -3071,7 +3155,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.33';
+const APP_VERSION = '3.34';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4547,6 +4631,7 @@ function syncVehicleChips() {
       btn.addEventListener('click', () => {
         formVehicleId = btn.getAttribute('data-form-vehicle');
         syncVehicleChips();
+        if (editingId == null) applyChargingAutoFill();
         updatePreview();
       });
     });
@@ -4905,9 +4990,14 @@ function openGarageRecordForm(editId) {
   const r = editId ? (settings.garageRecords || []).find((x) => x.id === editId) : null;
   $('garageRecordFormTitle').textContent = r ? 'Edit Record' : 'Add Record';
   $('grSaveBtn').textContent = r ? 'Save Record' : 'Add Record';
-  $('grType').value = r ? r.type : 'Service';
+  const lastRec = r ? null : (settings.garageRecords || [])
+    .filter((x) => x.vehicleId === garageVehicleId)
+    .slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+  $('grType').value = r ? r.type : (lastRec ? lastRec.type : 'Service');
   $('grDate').value = r ? r.date : localDateStr(new Date());
-  $('grOdometerKm').value = r && r.odometerKm != null ? r.odometerKm : '';
+  const knownOdo = r ? null : latestVehicleState(garageVehicleId).odo;
+  $('grOdometerKm').value = r && r.odometerKm != null ? r.odometerKm
+    : (knownOdo != null && knownOdo !== '' ? knownOdo : '');
   $('grCost').value = r && r.cost != null ? r.cost : '';
   $('grNextDueDate').value = r ? (r.nextDueDate || '') : '';
   $('grNextDueKm').value = r && r.nextDueKm != null ? r.nextDueKm : '';
@@ -4929,7 +5019,13 @@ function openGarageDocumentForm(editId) {
   const d = editId ? (settings.garageDocuments || []).find((x) => x.id === editId) : null;
   $('garageDocumentFormTitle').textContent = d ? 'Edit Document Details' : 'Add Document Details';
   $('gdSaveBtn').textContent = d ? 'Save Document' : 'Add Document';
-  $('gdType').value = d ? d.type : 'Insurance';
+  if (d) $('gdType').value = d.type;
+  else {
+    const have = (settings.garageDocuments || [])
+      .filter((x) => x.vehicleId === garageVehicleId).map((x) => x.type);
+    $('gdType').value = ['RC', 'Insurance', 'PUC', 'Driving Licence']
+      .find((x) => !have.includes(x)) || 'Other';
+  }
   $('gdExpiryDate').value = d ? (d.expiryDate || '') : '';
   $('gdLink').value = d ? (d.link || '') : '';
   $('gdNotes').value = d ? (d.notes || '') : '';
@@ -5114,15 +5210,8 @@ function renderTrips() {
     btn.addEventListener('click', () => deleteTrip(btn.getAttribute('data-trip-delete'))));
 }
 function tripAutoFill(vehicleId) {
-  const lastTrip = sortedTrips().find((t) => t.vehicleId === vehicleId);
-  if (lastTrip) return { odo: lastTrip.endOdometerKm, soc: lastTrip.endSoc };
-  const lastSession = sessions.filter((s) =>
-      (s.vehicleId || settings.selectedVehicleId) === vehicleId && s.odometerKm != null)
-    .slice().sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime))[0];
-  if (lastSession) return { odo: lastSession.odometerKm,
-    soc: lastSession.endSoc != null ? lastSession.endSoc : lastSession.startSoc };
-  const v = getVehicle(vehicleId);
-  return { odo: v && v.odometerKm != null ? v.odometerKm : '', soc: '' };
+  const st = latestVehicleState(vehicleId);
+  return { odo: st.odo != null ? st.odo : '', soc: st.soc != null ? st.soc : '' };
 }
 function syncTripVehicleOptions(selectedId) {
   ensureVehicles(settings);
@@ -5130,8 +5219,10 @@ function syncTripVehicleOptions(selectedId) {
   sel.innerHTML = settings.vehicles.map((v) =>
     '<option value="' + esc(v.id) + '">' + esc(v.name) + ' (' + esc(fuelLabel(v.fuel)) + ')</option>').join('');
   const chargeable = settings.vehicles.filter(isChargeableVehicle);
+  const def = chargeable.find((v) => v.id === settings.selectedVehicleId) ||
+    chargeable.find((v) => v.isDefault) || chargeable[0];
   sel.value = selectedId && getVehicle(selectedId) ? selectedId
-    : (chargeable.length ? chargeable[0].id : settings.vehicles[0].id);
+    : (def ? def.id : settings.vehicles[0].id);
   syncTripPetrolNote();
 }
 function syncTripPetrolNote() {
@@ -5186,9 +5277,11 @@ function openTripForm(editId) {
   $('tripSaveBtn').textContent = t ? 'Save Changes' : 'Save Trip';
   syncTripVehicleOptions(t ? t.vehicleId : tripPreferredVehicleId);
   $('tripDate').value = t ? t.date : localDateStr();
-  $('tripFrom').value = t ? t.fromPlace : '';
+  const lastTrip = t ? null : sortedTrips().find((x) => x.vehicleId === $('tripVehicle').value);
+  $('tripFrom').value = t ? t.fromPlace : (lastTrip ? (lastTrip.toPlace || '') : '');
   $('tripTo').value = t ? t.toPlace : '';
-  tripPurpose = t ? (t.purpose || '') : '';
+  tripPurpose = t ? (t.purpose || '') : (lastTrip ? (lastTrip.purpose || '') : '');
+  if ($('tripRouteMsg')) $('tripRouteMsg').textContent = '';
   syncTripPurposeChips();
   if (t) {
     $('tripStartOdo').value = t.startOdometerKm;
@@ -5236,6 +5329,66 @@ function buildTripsCsv() {
   });
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
+
+// Route distance (v3.34): From/To place text -> OpenStreetMap Nominatim
+// geocoding + OSRM driving route. One lookup only when the user taps the
+// button (OSM usage policy). Fills end odometer = start + route km,
+// editable; actual odometer always wins. Manual entry still works.
+async function geocodePlace(q) {
+  const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' +
+    encodeURIComponent(q));
+  if (!res.ok) throw new Error('geocode');
+  const data = await res.json();
+  if (!Array.isArray(data) || !data.length) return null;
+  // Prefer the town/city itself over a district boundary with the same
+  // name (e.g. Kanchipuram district centroid is far from Kanchipuram town).
+  const hit = data.find((x) => ['city', 'town', 'village', 'suburb', 'neighbourhood'].includes(x.type)) ||
+    data.find((x) => x.type !== 'administrative') || data[0];
+  return { lat: Number(hit.lat), lon: Number(hit.lon),
+    name: String(hit.display_name || q).split(',').slice(0, 2).join(',') };
+}
+async function calculateTripRouteDistance() {
+  const msg = $('tripRouteMsg');
+  const from = $('tripFrom').value.trim();
+  const to = $('tripTo').value.trim();
+  if (!from || !to) { msg.textContent = 'Enter both From and To places first.'; return; }
+  const btn = $('tripRouteBtn');
+  btn.disabled = true;
+  msg.textContent = 'Finding route ' + from + ' → ' + to + '…';
+  try {
+    const a = await geocodePlace(from);
+    if (!a) { msg.textContent = 'Could not find "' + from + '". Check the place name or enter end odometer manually.'; return; }
+    const b = await geocodePlace(to);
+    if (!b) { msg.textContent = 'Could not find "' + to + '". Check the place name or enter end odometer manually.'; return; }
+    const res = await fetch('https://router.project-osrm.org/route/v1/driving/' +
+      a.lon + ',' + a.lat + ';' + b.lon + ',' + b.lat + '?overview=false');
+    if (!res.ok) throw new Error('route');
+    const data = await res.json();
+    const route = data && data.routes && data.routes[0];
+    if (!route || !isFinite(route.distance)) {
+      msg.textContent = 'No driving route found. Please enter end odometer manually.';
+      return;
+    }
+    const km = Math.round(route.distance / 100) / 10;
+    const startOdo = Number($('tripStartOdo').value);
+    if (isFinite(startOdo) && $('tripStartOdo').value !== '') {
+      $('tripEndOdo').value = Math.round(startOdo + km);
+      msg.textContent = 'Estimated route distance: ' + fmtNum(km) + ' km (' + a.name +
+        ' → ' + b.name + '). End odometer filled as start + ' + fmtNum(km) +
+        ' km — please correct it to your actual reading if different.';
+    } else {
+      msg.textContent = 'Estimated route distance: ' + fmtNum(km) + ' km (' + a.name +
+        ' → ' + b.name + '). Enter start odometer, then end odometer = start + ' +
+        fmtNum(km) + ' km.';
+    }
+    updateTripPreview();
+  } catch (e) {
+    msg.textContent = 'Could not calculate distance (offline or map service busy). Please enter end odometer manually.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+if ($('tripRouteBtn')) $('tripRouteBtn').addEventListener('click', calculateTripRouteDistance);
 if ($('addTripBtn')) $('addTripBtn').addEventListener('click', () => openTripForm(null));
 if ($('garageTripsBtn')) $('garageTripsBtn').addEventListener('click', () => showScreen('trips'));
 if ($('tripsBackGarageBtn')) $('tripsBackGarageBtn').addEventListener('click', () => showScreen('garage'));

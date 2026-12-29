@@ -86,11 +86,11 @@
     </div>
     <div class="stats">
       <div><span>Electricity used</span><strong id="statUnits">0 units</strong></div>
-      <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong></div>
+      <div><span>Avg cost / km</span><strong id="statCostPerKm">—</strong><small id="statCostPerKmSource" class="stat-source"></small></div>
       <div><span>🏠 Home</span><strong id="statHome">₹0</strong></div>
       <div><span>🔌 Outside</span><strong id="statOutside">₹0</strong></div>
       <div><span>Sessions</span><strong id="statSessions">0</strong></div>
-      <div><span>Total km</span><strong id="statKm">—</strong></div>
+      <div><span>Total km</span><strong id="statKm">—</strong><small id="statKmSource" class="stat-source"></small></div>
     </div>
     <div id="vehicleBreakdown" class="vehicle-breakdown hidden"></div>
     <h3>Last 6 months</h3>
@@ -397,6 +397,9 @@
         <label>From (optional)<input type="text" id="tripFrom" placeholder="e.g. Kanchipuram" autocomplete="off"></label>
         <label>To (optional)<input type="text" id="tripTo" placeholder="e.g. Chennai" autocomplete="off"></label>
       </div>
+      <button type="button" id="tripRouteBtn" class="secondary">📍 Calculate distance from From → To</button>
+      <p class="hint" id="tripRouteMsg" aria-live="polite"></p>
+      <p class="hint">Only the place names you type are sent to OpenStreetMap to find the route. No GPS tracking. Route distance is estimated — your actual odometer reading wins, please correct it if needed.</p>
       <div class="field-label">Purpose (optional)</div>
       <div class="chips" role="group" aria-label="Trip purpose">
         <button type="button" class="chip" data-trip-purpose="Office">Office</button>
@@ -435,7 +438,7 @@
     <p class="hint" id="savingsNote">Add vehicle kilometre readings in charging entries to see your estimated petrol savings here.</p>
     <div class="stats">
       <div><span>Cheapest charging</span><strong id="reportCheapest">—</strong></div>
-      <div><span>Avg cost / km</span><strong id="reportCostPerKm">—</strong></div>
+      <div><span>Avg cost / km</span><strong id="reportCostPerKm">—</strong><small id="reportCostPerKmSource" class="stat-source"></small></div>
       <div><span>Year total</span><strong id="reportYearTotal">—</strong></div>
     </div>
   </section>
@@ -718,7 +721,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.33</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.34</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
