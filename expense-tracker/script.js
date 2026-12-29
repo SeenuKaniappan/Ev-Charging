@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = '1.2';
+var APP_VERSION = '1.3';
 var STORAGE_KEY = 'seenu-expense-tracker-v1';
 
 var CATEGORIES = [
@@ -571,13 +571,56 @@ function fillExpenseForm(parsed, sourceLabel) {
   toast(sourceLabel + ' filled — check amount, then Save');
   $('expAmount').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
-function applyVoiceText() {
+function applyVoiceText(autoSave) {
   var text = $('voiceText').value.trim();
-  if (!text) { setStatus('voiceStatus', '⚠️ Box is empty. Tap box, tap 🎤 on iPhone keyboard, say “500 petrol today”, then Fill form.', true); return; }
+  if (!text) { setStatus('voiceStatus', '⚠️ Box is empty. Tap box, tap 🎤 on iPhone keyboard, say “500 petrol today”, then Fill form.', true); return false; }
   var parsed = parseVoiceText(text);
-  if (!parsed.amount) { setStatus('voiceStatus', '⚠️ Amount not found. Say/type amount first, like “500 petrol today”, then tap Fill again.', true); return; }
+  if (!parsed.amount) { setStatus('voiceStatus', '⚠️ Amount not found, nothing saved. Say/type amount first, like “500 petrol today”, then tap Fill again.', true); return false; }
+  if (autoSave) return autoSaveVoiceEntry(parsed, text);
   setStatus('voiceStatus', '✅ Heard: “' + text + '” — form filled below. Check amount, then Save.');
   fillExpenseForm(parsed, 'Voice');
+  return true;
+}
+/* Hold-release flow (Seenu): release = audio OFF, then update tracker directly. */
+var lastAutoSavedId = null;
+var undoTimer = null;
+function setFabStatus(msg) {
+  var el = $('fabStatus'); if (!el) return;
+  if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+function autoSaveVoiceEntry(parsed, rawText) {
+  if (editingId) { /* never overwrite an entry being edited */
+    setStatus('voiceStatus', '✅ Heard: “' + rawText + '” — form filled. You are editing an entry, so check and tap Save Changes.');
+    fillExpenseForm(parsed, 'Voice');
+    return true;
+  }
+  showScreen('add');
+  $('voicePanel').classList.remove('hidden');
+  fillExpenseForm(parsed, 'Voice');
+  var entry = {
+    type: 'expense', date: parsed.date || todayStr(),
+    category: parsed.category || 'Other',
+    description: parsed.description || 'Voice expense',
+    amount: parsed.amount, payment: $('expPayment').value || 'UPI', paid: true
+  };
+  upsert(entry);
+  lastAutoSavedId = entry.id;
+  var msg = '✅ Audio off — tracker updated: ' + inr(entry.amount) + ' ' + entry.description +
+    ' (' + entry.category + ')';
+  setStatus('voiceStatus', msg + '. Wrong? Tap Undo, or Edit/Delete in History.');
+  setFabStatus(''); /* confirmation lives in Undo bar so it never covers Undo */
+  $('undoText').textContent = msg;
+  $('undoBar').classList.remove('hidden');
+  if (undoTimer) clearTimeout(undoTimer);
+  undoTimer = setTimeout(function () {
+    $('undoBar').classList.add('hidden');
+    setFabStatus('');
+  }, 10000);
+  resetExpenseForm();
+  showScreen('home');
+  return true;
 }
 function speechCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
 function isIOS() {
@@ -793,12 +836,212 @@ function handleReceiptFile(file) {
     $('retryScanBtn').classList.remove('hidden');
   }).then(function () { ocrBusy = false; });
 }
+
+/* --- v1.3 floating buttons: hold 🎤 to talk, release = audio off + update tracker --- */
+var hold = null; /* {start, transcript, finalText, error, released, tapMode, finalized, rec} */
+function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
+function fabMicEl() { return $('fabMicBtn'); }
+function setMicVisual(mode) {
+  var b = fabMicEl(); if (!b) return;
+  b.classList.toggle('listening', mode === 'listening');
+  b.classList.toggle('dictate', mode === 'dictate');
+  b.querySelector('span').textContent = mode === 'listening' ? 'Release' : 'Hold';
+}
+function openDictatePanel(reason) {
+  showScreen('add');
+  $('voicePanel').classList.remove('hidden');
+  $('voiceSteps').textContent = IPHONE_VOICE_STEPS;
+  setStatus('voiceStatus', reason);
+  setFabStatus(reason);
+  try { $('voiceText').focus(); } catch (e) {}
+  $('voicePanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function finalizeHold() {
+  if (!hold || hold.finalized) return;
+  hold.finalized = true;
+  var text = (hold.finalText || hold.transcript || '').trim();
+  var err = hold.error;
+  hold = null;
+  setMicVisual('');
+  if (err && !text) {
+    openDictatePanel('⚠️ ' + err + ' Use iPhone keyboard mic: tap box, tap 🎤 on keyboard, speak, then Fill form.');
+    return;
+  }
+  if (!text) {
+    openDictatePanel('⚠️ Nothing heard, nothing saved. Hold 🎤 and speak, or tap box and use keyboard 🎤.');
+    return;
+  }
+  $('voiceText').value = text;
+  setFabStatus('🔇 Audio off — updating tracker…');
+  var ok = applyVoiceText(true);
+  if (!ok) {
+    showScreen('add');
+    $('voicePanel').classList.remove('hidden');
+    setFabStatus('⚠️ Amount not clear, nothing saved. Correct the text, then Fill form.');
+    try { $('voiceText').focus(); } catch (e) {}
+  }
+}
+function startHoldRecognition() {
+  var SR = speechCtor();
+  var rec = new SR();
+  rec.lang = 'en-IN';
+  rec.interimResults = true;
+  rec.continuous = true;
+  rec.maxAlternatives = 1;
+  hold.rec = rec;
+  recognition = rec;
+  rec.onresult = function (ev) {
+    if (!hold) return;
+    var interim = '', finals = '';
+    for (var i = 0; i < ev.results.length; i++) {
+      var t = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) finals += t; else interim += t;
+    }
+    if (finals) hold.finalText = finals;
+    hold.transcript = (finals + interim).trim();
+    $('voiceText').value = hold.transcript;
+    setFabStatus('🎤 Listening… release to update tracker' +
+      (hold.transcript ? ' — “' + hold.transcript + '”' : ''));
+  };
+  rec.onerror = function (ev) {
+    if (!hold) return;
+    var code = (ev && ev.error) || 'unknown';
+    if (code === 'aborted' && hold.released) return;
+    hold.error = {
+      'not-allowed': 'Microphone permission denied for this app/browser.',
+      'service-not-allowed': 'Voice service not allowed in this browser.',
+      'no-speech': 'No speech heard.',
+      'network': 'Voice service needs internet and it failed.',
+      'audio-capture': 'Microphone not available.'
+    }[code] || ('Mic problem (' + code + ').');
+    if (hold.released) finalizeHold();
+  };
+  rec.onend = function () {
+    if (!hold) return;
+    if (hold.released) { finalizeHold(); return; }
+    if (!hold.error && hold.tapMode) return;
+    if (!hold.error) { /* engine stopped early while still holding: restart once per end */
+      try { rec.start(); } catch (e) { hold.error = 'Listening stopped early.'; }
+    }
+  };
+  rec.start(); /* synchronous inside pointerdown gesture */
+}
+function micPointerDown(ev) {
+  ev.preventDefault();
+  var b = fabMicEl();
+  try { b.setPointerCapture(ev.pointerId); } catch (e) {}
+  if (hold && hold.tapMode) { /* second tap stops tap-to-talk and updates tracker */
+    hold.released = true;
+    setFabStatus('🔇 Audio off — updating tracker…');
+    setMicVisual('');
+    try { hold.rec.stop(); } catch (e) { finalizeHold(); }
+    setTimeout(finalizeHold, 1200);
+    return;
+  }
+  if (hold) return;
+  hold = { start: Date.now(), transcript: '', finalText: '', error: null,
+           released: false, tapMode: false, finalized: false, rec: null };
+  vibrate(30);
+  if (!speechCtor()) {
+    /* iPhone Safari: hold cannot enable in-app audio. Never a dead button. */
+    setMicVisual('dictate');
+    openDictatePanel('🎤 Hold voice is not supported in iPhone browser — tap 🎤 on the iPhone keyboard and speak, then Fill form.');
+    return;
+  }
+  setMicVisual('listening');
+  setFabStatus('🎤 Listening… release to update tracker');
+  showScreen('add');
+  $('voicePanel').classList.remove('hidden');
+  $('voiceText').value = '';
+  setStatus('voiceStatus', '🎤 Listening… keep holding, speak, then release. Audio stops on release and tracker updates.');
+  try { startHoldRecognition(); }
+  catch (e) {
+    hold.error = 'Voice could not start in this browser.';
+    finalizeHold();
+  }
+}
+function micPointerUp(ev) {
+  ev.preventDefault();
+  if (!hold) return;
+  var heldMs = Date.now() - hold.start;
+  if (!speechCtor()) {
+    hold = null;
+    setMicVisual('');
+    return; /* dictate panel already open + focused from pointerdown */
+  }
+  if (heldMs < 350 && !hold.released) {
+    /* Simple tap = tap-to-talk (same as Speak flow, tap again to stop+update) */
+    hold.tapMode = true;
+    setFabStatus('🎤 Listening… speak, then tap 🎤 again to stop and update tracker');
+    setStatus('voiceStatus', '🎤 Listening… speak, then tap the round 🎤 again. Audio stops and tracker updates.');
+    return;
+  }
+  if (hold.tapMode) return; /* release of the stopping tap */
+  hold.released = true; /* release = audio OFF immediately */
+  setMicVisual('');
+  vibrate(20);
+  setFabStatus('🔇 Audio off — updating tracker…');
+  setStatus('voiceStatus', '🔇 Audio off — updating tracker…');
+  try { hold.rec.stop(); } catch (e) { finalizeHold(); return; }
+  setTimeout(finalizeHold, 1200); /* fallback if onend never fires */
+}
+function micPointerCancel(ev) {
+  ev.preventDefault();
+  if (!hold) return;
+  if (!speechCtor()) { hold = null; setMicVisual(''); return; }
+  if (hold.tapMode) return;
+  hold.released = true;
+  hold.error = hold.error || 'Hold cancelled — nothing saved automatically.';
+  var text = (hold.finalText || hold.transcript || '').trim();
+  setMicVisual('');
+  try { hold.rec.abort(); } catch (e) {}
+  if (text) { $('voiceText').value = text; }
+  hold = null;
+  openDictatePanel('⚠️ Hold cancelled. Nothing saved. Text kept in box — check it, then Fill form.');
+}
+function initFabButtons() {
+  var mic = fabMicEl(), scan = $('fabScanBtn');
+  if (!mic || !scan) return;
+  mic.addEventListener('pointerdown', micPointerDown);
+  mic.addEventListener('pointerup', micPointerUp);
+  mic.addEventListener('pointercancel', micPointerCancel);
+  mic.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+  mic.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+  mic.addEventListener('keydown', function (ev) {
+    if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) micPointerDown(ev);
+  });
+  mic.addEventListener('keyup', function (ev) {
+    if (ev.key === ' ' || ev.key === 'Enter') micPointerUp(ev);
+  });
+  scan.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+  scan.addEventListener('click', function () {
+    showScreen('add');
+    $('scanPanel').classList.remove('hidden');
+    setStatus('scanStatus', '📷 Take a clear, straight photo of the full bill. Or cancel and tap Choose photo.');
+    setFabStatus('📷 Opening camera…');
+    setTimeout(function () { setFabStatus(''); }, 2500);
+    $('receiptCamera').click(); /* inside tap gesture */
+  });
+  $('undoBtn').addEventListener('click', function () {
+    if (!lastAutoSavedId) return;
+    entries = entries.filter(function (e) { return e.id !== lastAutoSavedId; });
+    lastAutoSavedId = null;
+    saveEntries(entries);
+    renderAll();
+    $('undoBar').classList.add('hidden');
+    setFabStatus('↩️ Undone — entry removed from tracker.');
+    toast('Undone — entry removed');
+    setTimeout(function () { setFabStatus(''); }, 3000);
+  });
+}
+
 function initAutoFill() {
+  initFabButtons();
   setupVoiceUI();
   $('speakBtn').addEventListener('click', startVoice);
   $('speakAgainBtn').addEventListener('click', startVoice);
   $('homeSpeakBtn').addEventListener('click', startVoice);
-  $('voiceParseBtn').addEventListener('click', applyVoiceText);
+  $('voiceParseBtn').addEventListener('click', function () { applyVoiceText(false); });
   function openScan() {
     showScreen('add');
     $('scanPanel').classList.remove('hidden');
@@ -826,5 +1069,7 @@ window.__expenseTracker = {
   paidInMonth: paidInMonth, dueEntries: dueEntries, sum: sum,
   buildCsv: buildCsv, inr: inr, seedData: seedData,
   parseVoiceText: parseVoiceText, parseReceiptText: parseReceiptText, guessCategory: guessCategory,
-  speechSupported: function () { return !!speechCtor(); }, isIOS: isIOS, handleReceiptFile: handleReceiptFile
+  speechSupported: function () { return !!speechCtor(); }, isIOS: isIOS, handleReceiptFile: handleReceiptFile,
+  holdActive: function () { return !!hold; }, lastAutoSavedId: function () { return lastAutoSavedId; },
+  autoSaveVoiceEntry: autoSaveVoiceEntry
 };

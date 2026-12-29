@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Expenses">
-<link rel="stylesheet" href="styles.css?v=1.2">
+<link rel="stylesheet" href="styles.css?v=1.3">
 </head>
 <body>
 <header class="app-header">
@@ -48,7 +48,7 @@
         <button type="button" class="quick-btn" id="homeSpeakBtn">🎤<span>Speak expense</span><small>“500 petrol today”</small></button>
         <button type="button" class="quick-btn" id="homeScanBtn">📷<span>Scan receipt photo</span><small>Auto-fill from bill</small></button>
       </div>
-      <p class="hint">Voice/photo only fills the form. Check amount, then tap Save. Nothing saves automatically.</p>
+      <p class="hint">Hold the round 🎤 button and speak — release, audio stops and tracker updates. Photo scan fills the form; check amount, then Save.</p>
     </div>
     <div class="card">
       <h2>Category chart — this month</h2>
@@ -198,7 +198,7 @@
 
   <footer class="help">
     <p><strong>How data works:</strong> Entries you add here save on this phone only, and the app works offline after first load. Your Google Drive Purchase Tracker and Expense Tracker sheets are the master record — Muse updates them when you send a bill photo. Use Export CSV to move phone entries to Drive.</p>
-    <p class="version">Seenu Expense Tracker v1.2 · Starting entries from Dec 2026 can be edited or deleted.</p>
+    <p class="version">Seenu Expense Tracker v1.3 · Starting entries from Dec 2026 can be edited or deleted.</p>
   </footer>
 </main>
 
@@ -210,7 +210,13 @@
   <button data-screen="report"><span>📊</span>Report</button>
 </nav>
 
+<div class="fab-stack" aria-label="Hold to talk and scan receipt">
+  <div id="fabStatus" class="fab-status hidden" role="status" aria-live="polite"></div>
+  <button type="button" id="fabScanBtn" class="fab fab-scan" aria-label="Scan receipt photo">📷<span>Scan</span></button>
+  <button type="button" id="fabMicBtn" class="fab fab-mic" aria-label="Hold to talk, release to update tracker">🎤<span>Hold</span></button>
+</div>
+<div id="undoBar" class="undo-bar hidden"><span id="undoText"></span><button type="button" id="undoBtn">Undo</button></div>
 <div id="toast" class="toast hidden"></div>
-<script src="script.js?v=1.2"></script>
+<script src="script.js?v=1.3"></script>
 </body>
 </html>

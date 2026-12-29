@@ -1,4 +1,4 @@
-var CACHE = 'seenu-expense-tracker-v1.2';
+var CACHE = 'seenu-expense-tracker-v1.3';
 var ASSETS = ['./', 'index.html', 'styles.css?v=1.2', 'script.js?v=1.2', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', function (event) {
   event.waitUntil(caches.open(CACHE).then(function (cache) { return cache.addAll(ASSETS); })

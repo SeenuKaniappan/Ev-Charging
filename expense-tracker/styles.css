@@ -76,3 +76,23 @@ input.highlight{outline:3px solid var(--gold);border-color:var(--gold);backgroun
 .status-line{font-size:15px;font-weight:700;color:var(--ink);background:#fff;border:1.5px solid #bfe3d4;border-radius:10px;padding:10px 12px;margin:8px 0;line-height:1.45}
 .status-line:empty{display:none}
 .status-line.error{border-color:#f0b8b0;background:#fdf0ee;color:#8c2b1f}
+
+/* v1.3 floating hold-to-talk + scan buttons */
+main{padding-bottom:130px}
+.fab-stack{position:fixed;right:14px;bottom:calc(92px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:10px;z-index:30}
+.fab{width:56px;height:56px;border:0;border-radius:50%;color:#fff;font-size:24px;line-height:1;cursor:pointer;box-shadow:0 6px 18px rgba(7,94,70,.35);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.fab span{display:block;font-size:9px;font-weight:800;margin-top:1px;letter-spacing:.4px}
+.fab-mic{background:linear-gradient(135deg,#0b7a5c,#12b886)}
+.fab-scan{background:linear-gradient(135deg,#075e46,#0aa37e);width:50px;height:50px;font-size:21px}
+.fab:active{transform:scale(.96)}
+.fab.listening{background:linear-gradient(135deg,#c0392b,#e74c3c);transform:scale(1.18);animation:fabPulse 1s ease-in-out infinite}
+.fab.dictate{background:linear-gradient(135deg,#b7791f,#f5b301);transform:scale(1.1)}
+@keyframes fabPulse{0%,100%{box-shadow:0 0 0 0 rgba(192,57,43,.55)}50%{box-shadow:0 0 0 16px rgba(192,57,43,0)}}
+@media (prefers-reduced-motion:reduce){.fab.listening{animation:none}}
+.fab-status{max-width:min(270px,72vw);background:#12312a;color:#fff;padding:11px 14px;border-radius:14px;font-size:14px;font-weight:700;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.undo-bar{position:fixed;left:14px;right:84px;bottom:calc(92px + env(safe-area-inset-bottom));background:#12312a;color:#fff;padding:10px 12px;border-radius:14px;font-size:14px;font-weight:700;z-index:29;display:flex;gap:10px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.undo-bar span{flex:1;line-height:1.35}
+.undo-bar button{border:0;border-radius:10px;background:#f5b301;color:#12312a;font-weight:800;font-size:14px;padding:9px 14px;cursor:pointer}
+.fab-stack{pointer-events:none}
+.fab-stack .fab{pointer-events:auto}
+.fab-status{pointer-events:none}
