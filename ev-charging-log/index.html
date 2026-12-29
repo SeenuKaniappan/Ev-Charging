@@ -316,6 +316,13 @@
     <p id="vehicleListMessage" class="message" role="status"></p>
   </section>
 
+  <section class="card" id="garageTripsSection">
+    <h2>🛣️ Trips <span class="premium-badge">⭐ Premium</span></h2>
+    <p class="hint">Distance, battery used and cost per km for your drives.</p>
+    <div id="garageTripsSummary"></div>
+    <button type="button" id="garageTripsBtn" class="gold-btn">🛣️ Open Trips</button>
+  </section>
+
   <section class="card hidden" id="garageDetail">
     <button type="button" id="garageBackBtn" class="secondary small">‹ All vehicles</button>
     <h2 id="garageDetailTitle">Vehicle</h2>
@@ -324,6 +331,7 @@
       <button type="button" data-garage-tab="overview" class="active">Overview</button>
       <button type="button" data-garage-tab="records">Records</button>
       <button type="button" data-garage-tab="documents">Documents</button>
+      <button type="button" data-garage-tab="trips">Trips</button>
     </div>
     <div id="garageOverview"></div>
     <div id="garageRecords" class="hidden">
@@ -374,6 +382,7 @@
 </div>
 <div class="screen" id="screen-trips" data-screen="trips">
   <div class="hello-block"><h1>Trips 🛣️</h1><p class="car-line">Distance, battery used and cost per km</p></div>
+  <button type="button" id="tripsBackGarageBtn" class="secondary small">‹ Garage</button>
   <section class="card">
     <h2>🛣️ Trips <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint" id="tripsGateNote"></p>
@@ -709,7 +718,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.32</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.33</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -721,7 +730,6 @@
   <button type="button" data-nav="history" aria-label="History"><span>◷</span><small>History</small></button>
   <button type="button" data-nav="add" aria-label="Add charging"><span>＋</span><small>Add</small></button>
   <button type="button" data-nav="garage" aria-label="My Garage"><span>🚗</span><small>Garage</small></button>
-  <button type="button" data-nav="trips" aria-label="Trips"><span>🛣️</span><small>Trips</small></button>
   <button type="button" data-nav="reports" aria-label="Reports"><span>▥</span><small>Reports</small></button>
 </nav>
 

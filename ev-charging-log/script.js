@@ -3071,7 +3071,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.32';
+const APP_VERSION = '3.33';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4496,13 +4496,14 @@ function showScreen(name) {
   const screenName = name === 'history' ? 'home' : name;
   document.querySelectorAll('.screen').forEach((el) =>
     el.classList.toggle('active', el.getAttribute('data-screen') === screenName));
+  const navName = name === 'trips' ? 'garage' : name;
   document.querySelectorAll('[data-nav]').forEach((btn) =>
-    btn.classList.toggle('active', btn.getAttribute('data-nav') === name));
+    btn.classList.toggle('active', btn.getAttribute('data-nav') === navName));
   window.scrollTo({ top: 0 });
   if (name === 'add') { try { ensureAddDefaults(); updatePreview(); } catch (e) {} }
   if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
   if (name === 'settings') { try { fillSettings(); } catch (e) {} }
-  if (name === 'garage') { try { renderGarage(); } catch (e) {} }
+  if (name === 'garage') { try { renderGarage(); renderTrips(); } catch (e) {} }
   if (name === 'trips') { try { renderTrips(); } catch (e) {} }
   if (name === 'history') { const h = $('historySection'); if (h) setTimeout(() => h.scrollIntoView({ block: 'start' }), 60); }
   if (name === 'stations' && stationState && stationState.center) {
@@ -4942,7 +4943,11 @@ function deleteGarageDocument(id) {
   $('garageMessage').textContent = ok ? 'Document detail deleted.' : SAVE_FAIL_MSG;
 }
 document.querySelectorAll('[data-garage-tab]').forEach((b) =>
-  b.addEventListener('click', () => { garageTab = b.getAttribute('data-garage-tab'); renderGarage(); }));
+  b.addEventListener('click', () => {
+    const tab = b.getAttribute('data-garage-tab');
+    if (tab === 'trips') { tripPreferredVehicleId = garageVehicleId; showScreen('trips'); return; }
+    garageTab = tab; renderGarage();
+  }));
 if ($('garageBackBtn')) $('garageBackBtn').addEventListener('click', () => {
   garageVehicleId = null; renderGarage(); window.scrollTo({ top: 0 });
 });
@@ -5014,6 +5019,7 @@ syncLocationChips();
 // loss, at the home electricity rate. Rate/loss/battery size are snapshotted
 // on each trip so later Settings changes do not rewrite old trips.
 let editingTripId = null;
+let tripPreferredVehicleId = null;
 let tripPurpose = '';
 function tripCalc(t) {
   const v = getVehicle(t.vehicleId);
@@ -5092,6 +5098,8 @@ function renderTrips() {
   ensureVehicles(settings);
   try { $('tripsGateNote').textContent = premiumGateNote('trips'); } catch (e) {}
   $('tripsSummary').innerHTML = tripSummaryHtml();
+  const garageSummaryEl = $('garageTripsSummary');
+  if (garageSummaryEl) garageSummaryEl.innerHTML = tripSummaryHtml();
   const reportsEl = $('reportsTripSummary');
   if (reportsEl) reportsEl.innerHTML = tripSummaryHtml();
   const trips = sortedTrips();
@@ -5176,7 +5184,7 @@ function openTripForm(editId) {
   const t = editId ? (settings.trips || []).find((x) => String(x.id) === String(editId)) : null;
   $('tripFormTitle').textContent = t ? 'Edit Trip' : 'Add Trip';
   $('tripSaveBtn').textContent = t ? 'Save Changes' : 'Save Trip';
-  syncTripVehicleOptions(t ? t.vehicleId : null);
+  syncTripVehicleOptions(t ? t.vehicleId : tripPreferredVehicleId);
   $('tripDate').value = t ? t.date : localDateStr();
   $('tripFrom').value = t ? t.fromPlace : '';
   $('tripTo').value = t ? t.toPlace : '';
@@ -5229,6 +5237,8 @@ function buildTripsCsv() {
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 if ($('addTripBtn')) $('addTripBtn').addEventListener('click', () => openTripForm(null));
+if ($('garageTripsBtn')) $('garageTripsBtn').addEventListener('click', () => showScreen('trips'));
+if ($('tripsBackGarageBtn')) $('tripsBackGarageBtn').addEventListener('click', () => showScreen('garage'));
 if ($('tripCancelBtn')) $('tripCancelBtn').addEventListener('click', closeTripForm);
 if ($('tripVehicle')) $('tripVehicle').addEventListener('change', () => {
   syncTripPetrolNote();
