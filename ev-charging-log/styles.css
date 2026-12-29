@@ -109,9 +109,10 @@ button{font:inherit;cursor:pointer}
 .tl-point strong{display:block;font-size:16px;white-space:nowrap}
 .tl-point span{display:block;color:#8fc9b8;font-size:12px;margin-top:2px;line-height:1.45}
 .session-stats{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:7px;margin-top:10px}
-.session-stat{background:#0d242e;border:1px solid #1d4552;border-radius:12px;padding:9px 6px;text-align:center;min-width:0}
+.session-stat{background:#0d242e;border:1px solid #1d4552;border-radius:12px;padding:9px 4px;text-align:center;min-width:0}
 .session-stat small{display:block;color:#8fc9b8;font-size:9px;letter-spacing:.1em;font-weight:800}
-.session-stat strong{display:block;font-size:15px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.session-stat strong{display:block;font-size:14px;letter-spacing:-.02em;margin-top:3px;white-space:normal;overflow:visible;overflow-wrap:break-word}
+.session-stats-per{margin-top:7px}
 .session-actions{display:flex;gap:8px;margin-top:10px}
 .badge{background:#0b4d3a;color:#7ef0c1;border-radius:99px;padding:4px 11px;font-size:12px;font-weight:800;white-space:nowrap}
 .badge.progress{background:#4d3a0b;color:var(--gold)}

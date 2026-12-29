@@ -580,6 +580,24 @@ function fmtDuration(mins) {
   if (h === 0) return m + ' min';
   return m === 0 ? h + ' hrs' : h + ' hrs ' + m + ' min';
 }
+function fmtUnitsPerPercent(units, increase) {
+  if (units == null || !isFinite(Number(units)) || !(increase > 0)) return '—';
+  const v = Number(units) / increase;
+  if (!isFinite(v)) return '—';
+  return v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0');
+}
+function fmtTimePerPercent(durationMin, increase) {
+  if (durationMin == null || !isFinite(Number(durationMin)) || !(increase > 0)) return '—';
+  const mins = Number(durationMin) / increase;
+  if (!isFinite(mins) || mins < 0) return '—';
+  if (mins < 1) return Math.round(mins * 60) + ' sec';
+  if (mins < 60) {
+    const v = Math.round(mins * 10) / 10;
+    return (Number.isInteger(v) ? String(v) : String(v)) + ' min';
+  }
+  const h = Math.floor(mins / 60), m = Math.round(mins % 60);
+  return m === 0 ? h + ' hrs' : h + ' hrs ' + m + ' min';
+}
 function fmtDate(iso) {
   if (!isValidDateStr(iso)) return '—';
   const d = new Date(iso + 'T00:00:00');
@@ -1248,17 +1266,15 @@ function renderHistory() {
     const startPlace = s.locationName || prov || '';
     const startSub = 'Charging started' + (startPlace ? ' · ' + esc(startPlace) : '');
     const finishSub = finished
-      ? 'Finished' + (increase != null ? ' · +' + increase + '%' : '') +
+      ? 'Charging finished' + (increase != null ? ' · +' + increase + '%' : '') +
         (s.durationMin != null ? ' · ' + fmtDuration(s.durationMin) : '')
       : 'Charging in progress · finish this session from the panel at the top';
     const extraBits = [];
-    if (finished && energy.batteryAddedKwh != null) extraBits.push('Battery added ' + fmtNum(energy.batteryAddedKwh) + ' kWh');
+    if (finished && energy.batteryAddedKwh != null) extraBits.push('Battery energy added ' + fmtNum(energy.batteryAddedKwh) + ' kWh');
     if (finished) extraBits.push(energy.consumedEstimated
-      ? 'electricity used is estimated' + (s.chargingLossPct != null ? ' (incl. ' + fmtNum(Number(s.chargingLossPct)) + '% loss)' : '')
-      : 'actual units from bill/meter');
+      ? 'Electricity used estimated' + (s.chargingLossPct != null ? ', including ' + fmtNum(Number(s.chargingLossPct)) + '% charging loss' : '')
+      : 'Electricity used actual, from bill/meter');
     if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType + ' charger');
-    if (costPerPercent != null) extraBits.push(fmtMoney(costPerPercent) + ' per %');
-    if (finished) extraBits.push(s.totalCostOverride != null ? 'actual paid amount' : 'estimated cost at electricity rate ' + fmtMoney(s.tariffUsed) + '/unit');
     if (prov && prov !== startPlace) extraBits.push(esc(prov));
     if (isFinite(Number(s.latitude)) && isFinite(Number(s.longitude)) &&
         Math.abs(Number(s.latitude)) <= 90 && Math.abs(Number(s.longitude)) <= 180 &&
@@ -1294,11 +1310,21 @@ function renderHistory() {
       '<div class="session-stats">' +
         '<div class="session-stat"><small>' + (s.totalCostOverride != null ? 'ACTUAL PAID' : 'EST. COST') + '</small><strong>' +
           (finished && isFinite(s.costInr) ? fmtMoney(s.costInr) : '—') + '</strong></div>' +
-        '<div class="session-stat"><small>' + (energy.consumedEstimated ? 'UNITS CONSUMED (EST.)' : 'UNITS CONSUMED (ACTUAL)') + '</small><strong>' +
-          (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + ' units' + (energy.consumedEstimated ? ' est.' : '') : '—') + '</strong></div>' +
+        '<div class="session-stat"><small>' + (energy.consumedEstimated ? 'UNITS USED (EST.)' : 'UNITS USED (ACTUAL)') + '</small><strong>' +
+          (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + ' units' : '—') + '</strong></div>' +
         '<div class="session-stat"><small>RATE</small><strong>' +
           (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/unit' : '—') + '</strong></div>' +
       '</div>' +
+      (finished && increase > 0
+        ? '<div class="session-stats session-stats-per">' +
+          '<div class="session-stat"><small>COST / 1%</small><strong>' +
+            (costPerPercent != null ? fmtMoney(costPerPercent) : '—') + '</strong></div>' +
+          '<div class="session-stat"><small>UNITS / 1%</small><strong>' +
+            fmtUnitsPerPercent(energy.consumedKwh, increase) + '</strong></div>' +
+          '<div class="session-stat"><small>TIME / 1%</small><strong>' +
+            fmtTimePerPercent(s.durationMin, increase) + '</strong></div>' +
+          '</div>'
+        : '') +
       (extraBits.length ? '<div class="session-meta">' + extraBits.join(' · ') + '</div>' : '') +
       '<div class="session-actions">' +
         '<button type="button" class="secondary small" data-edit="' + esc(s.id) + '" aria-label="Edit session on ' + fmtDate(s.date) + '">Edit</button>' +
@@ -2829,7 +2855,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.25';
+const APP_VERSION = '3.26';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
