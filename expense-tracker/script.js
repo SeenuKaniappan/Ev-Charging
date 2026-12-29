@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = '1.1';
+var APP_VERSION = '1.2';
 var STORAGE_KEY = 'seenu-expense-tracker-v1';
 
 var CATEGORIES = [
@@ -410,14 +410,14 @@ function init() {
   renderAll();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* offline cache unavailable */ });
+    navigator.serviceWorker.register('sw.js').then(function (reg) { if (reg.update) reg.update(); }).catch(function () { /* offline cache unavailable */ });
   }
 }
 
 document.addEventListener('DOMContentLoaded', init);
 
 
-/* ---------- Voice + photo auto-fill (v1.1) ---------- */
+/* ---------- Voice + photo auto-fill (v1.2 iPhone fixes) ---------- */
 var pendingReceiptThumb = null;
 var recognition = null;
 
@@ -573,28 +573,64 @@ function fillExpenseForm(parsed, sourceLabel) {
 }
 function applyVoiceText() {
   var text = $('voiceText').value.trim();
-  if (!text) { $('voiceStatus').textContent = 'Type something first, e.g. “500 petrol today”.'; return; }
+  if (!text) { setStatus('voiceStatus', '⚠️ Box is empty. Tap box, tap 🎤 on iPhone keyboard, say “500 petrol today”, then Fill form.', true); return; }
   var parsed = parseVoiceText(text);
-  if (!parsed.amount) { $('voiceStatus').textContent = 'Amount not found. Add amount like “500 petrol today”, then tap Fill again.'; return; }
-  $('voiceStatus').textContent = 'Heard: “' + text + '” — form filled below. Check and Save.';
+  if (!parsed.amount) { setStatus('voiceStatus', '⚠️ Amount not found. Say/type amount first, like “500 petrol today”, then tap Fill again.', true); return; }
+  setStatus('voiceStatus', '✅ Heard: “' + text + '” — form filled below. Check amount, then Save.');
   fillExpenseForm(parsed, 'Voice');
+}
+function speechCtor() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function isIOS() {
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function setStatus(id, msg, isError) {
+  var el = $(id); if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle('error', !!isError);
+}
+var IPHONE_VOICE_STEPS = 'iPhone way (works always): 1) Tap the box below. 2) Tap 🎤 mic on the iPhone keyboard. ' +
+  '3) Say “500 petrol today”. 4) Tap “Fill form from text”.';
+function setupVoiceUI() {
+  var supported = !!speechCtor();
+  if (!supported) {
+    /* No dead Speak button on iPhone Safari/PWA: primary action is keyboard dictation. */
+    ['homeSpeakBtn', 'speakBtn'].forEach(function (id) {
+      var b = $(id); if (!b) return;
+      b.innerHTML = '⌨️🎤<span>Type / dictate expense</span><small>iPhone keyboard mic</small>';
+    });
+    var again = $('speakAgainBtn'); if (again) again.classList.add('hidden');
+    $('voiceSteps').textContent = IPHONE_VOICE_STEPS;
+  } else {
+    $('voiceSteps').textContent = 'Tap Speak and say amount + expense. If mic fails, ' + IPHONE_VOICE_STEPS;
+  }
+  return supported;
+}
+function voiceFallback(msg) {
+  setStatus('voiceStatus', msg + ' ' + IPHONE_VOICE_STEPS, true);
+  $('voiceSteps').textContent = IPHONE_VOICE_STEPS;
+  setTimeout(function () { try { $('voiceText').focus(); } catch (e) {} }, 50);
 }
 function startVoice() {
   showScreen('add');
   $('voicePanel').classList.remove('hidden');
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var SR = speechCtor();
   if (!SR) {
-    $('voiceStatus').textContent = 'Voice typing is not supported in this browser (common on iPhone Safari). Type below instead, e.g. “500 petrol today”, then tap Fill form from text.';
-    $('voiceText').focus();
+    /* Focus inside the tap handler so iOS opens keyboard + its mic key. */
+    setStatus('voiceStatus', '🎤 Use your iPhone keyboard mic — tap the box, tap 🎤 on keyboard, speak, then Fill form.');
+    $('voiceSteps').textContent = IPHONE_VOICE_STEPS;
+    try { $('voiceText').focus(); } catch (e) {}
+    $('voicePanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
   try {
-    if (recognition) recognition.abort();
+    if (recognition) { try { recognition.abort(); } catch (e) {} }
     recognition = new SR();
     recognition.lang = 'en-IN';
     recognition.interimResults = true;
+    recognition.continuous = false;
     recognition.maxAlternatives = 1;
-    $('voiceStatus').textContent = '🎤 Listening… say amount and expense, e.g. “500 petrol today”.';
+    setStatus('voiceStatus', '🎤 Listening… say amount and expense, e.g. “500 petrol today”.');
     recognition.onresult = function (ev) {
       var transcript = '', finalText = '';
       for (var i = ev.resultIndex; i < ev.results.length; i++) {
@@ -602,90 +638,163 @@ function startVoice() {
         if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
       }
       $('voiceText').value = transcript;
+      if (transcript) setStatus('voiceStatus', '🎤 Heard: “' + transcript + '”');
       if (finalText) applyVoiceText();
     };
     recognition.onerror = function (ev) {
-      $('voiceStatus').textContent = 'Mic problem (' + (ev.error || 'unknown') + '). Allow microphone, or type below and tap Fill form from text.';
+      var code = (ev && ev.error) || 'unknown';
+      var plain = {
+        'not-allowed': 'Microphone permission denied for this app/browser.',
+        'service-not-allowed': 'Voice service not allowed in this browser (common in iPhone home-screen app).',
+        'no-speech': 'No speech heard. Speak closer, or use keyboard mic.',
+        'network': 'Voice service needs internet and it failed.',
+        'audio-capture': 'Microphone not available.',
+        'aborted': 'Listening stopped.'
+      }[code] || ('Mic problem (' + code + ').');
+      voiceFallback('⚠️ ' + plain);
     };
     recognition.onend = function () {
       if ($('voiceStatus').textContent.indexOf('Listening') >= 0)
-        $('voiceStatus').textContent = 'Stopped listening. Tap Speak again, or type below.';
+        voiceFallback('⚠️ Listening ended without words.');
     };
-    recognition.start();
+    recognition.start(); /* synchronous, inside tap gesture — iOS requirement */
   } catch (e) {
-    $('voiceStatus').textContent = 'Voice could not start. Type below and tap Fill form from text.';
+    voiceFallback('⚠️ Voice could not start in this browser.');
   }
+}
+/* --- Receipt OCR: pinned Tesseract 5.1.1, explicit worker/core/lang paths --- */
+var TESS_VERSION = '5.1.1';
+var TESS_BASE = 'https://cdn.jsdelivr.net/npm/tesseract.js@' + TESS_VERSION + '/dist/';
+var lastReceiptFile = null;
+var ocrBusy = false;
+function withTimeout(promise, ms, label) {
+  return Promise.race([promise, new Promise(function (_, reject) {
+    setTimeout(function () { reject(new Error(label + ' timed out — check internet, then tap Retry reading')); }, ms);
+  })]);
 }
 function loadTesseract() {
   if (window.Tesseract) return Promise.resolve(window.Tesseract);
-  return new Promise(function (resolve, reject) {
+  return withTimeout(new Promise(function (resolve, reject) {
     var s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('OCR load failed')); };
-    s.onerror = function () { reject(new Error('OCR could not download — check internet once, then Scan again')); };
+    s.src = TESS_BASE + 'tesseract.min.js';
+    s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('OCR engine load failed')); };
+    s.onerror = function () { reject(new Error('OCR engine could not download — check internet, then tap Retry reading')); };
     document.head.appendChild(s);
-  });
+  }), 60000, 'OCR download');
 }
-function makeThumbnail(file) {
-  return new Promise(function (resolve) {
+function loadImageFromFile(file) {
+  return new Promise(function (resolve, reject) {
     var url = URL.createObjectURL(file);
     var img = new Image();
-    img.onload = function () {
-      try {
-        var scale = Math.min(1, 800 / Math.max(img.width, img.height));
-        var canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
-      } catch (e) { URL.revokeObjectURL(url); resolve(null); }
+    img.onload = function () { resolve({ img: img, url: url }); };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      reject(new Error('This photo format could not be opened here (HEIC?). Take a screenshot of the bill or choose a JPG/PNG photo, then Scan again'));
     };
-    img.onerror = function () { URL.revokeObjectURL(url); resolve(null); };
     img.src = url;
   });
 }
+function scaledDataUrl(img, maxDim, quality) {
+  var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  var canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  var ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+function makeThumbnail(file) {
+  return loadImageFromFile(file).then(function (r) {
+    var thumb = null;
+    try { thumb = scaledDataUrl(r.img, 800, 0.7); } catch (e) {}
+    URL.revokeObjectURL(r.url);
+    return thumb;
+  }).catch(function () { return null; });
+}
+function runOcr(imageDataUrl) {
+  return loadTesseract().then(function (Tesseract) {
+    var worker = null;
+    var job = Tesseract.createWorker('eng', 1, {
+      workerPath: TESS_BASE + 'worker.min.js',
+      corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@' + TESS_VERSION,
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0_fast',
+      gzip: true,
+      logger: function (m) {
+        if (!m || !m.status) return;
+        var pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : null;
+        var label = {
+          'loading tesseract core': 'Loading reading engine',
+          'initializing tesseract': 'Starting reading engine',
+          'loading language traineddata': 'Downloading English reading data (first time only)',
+          'initializing api': 'Preparing reader',
+          'recognizing text': 'Reading photo'
+        }[m.status] || m.status;
+        if (pct !== null) {
+          $('scanProgressWrap').classList.remove('hidden');
+          $('scanProgress').style.width = Math.max(5, pct) + '%';
+          setStatus('scanStatus', '📷 ' + label + '… ' + pct + '%');
+        } else setStatus('scanStatus', '📷 ' + label + '…');
+      },
+      errorHandler: function (err) { console.warn('OCR worker error', err); }
+    }).then(function (w) {
+      worker = w;
+      return worker.recognize(imageDataUrl);
+    }).then(function (result) {
+      var done = function () { return result; };
+      return worker.terminate().then(done, done);
+    }, function (err) {
+      if (worker) return worker.terminate().then(function () { throw err; }, function () { throw err; });
+      throw err;
+    });
+    return withTimeout(job, 150000, 'Photo reading');
+  });
+}
 function handleReceiptFile(file) {
-  if (!file) return;
+  if (!file || ocrBusy) return;
+  lastReceiptFile = file;
+  ocrBusy = true;
   showScreen('add');
   $('scanPanel').classList.remove('hidden');
   $('scanAgainBtn').classList.remove('hidden');
-  var previewUrl = URL.createObjectURL(file);
-  var preview = $('receiptPreview');
-  preview.src = previewUrl;
-  preview.classList.remove('hidden');
-  $('scanStatus').textContent = 'Reading receipt on this phone… first time may take a little longer.';
+  $('retryScanBtn').classList.add('hidden');
+  setStatus('scanStatus', '📷 Photo received (' + Math.max(1, Math.round(file.size / 1024)) + ' KB). Preparing smaller copy for reading…');
   $('scanProgressWrap').classList.remove('hidden');
   $('scanProgress').style.width = '5%';
-  makeThumbnail(file).then(function (thumb) { pendingReceiptThumb = thumb; });
-  loadTesseract().then(function (Tesseract) {
-    return Tesseract.recognize(file, 'eng', {
-      logger: function (m) {
-        if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
-          $('scanProgress').style.width = Math.round(m.progress * 100) + '%';
-          $('scanStatus').textContent = 'Reading receipt… ' + Math.round(m.progress * 100) + '%';
-        }
-      }
-    });
+  loadImageFromFile(file).then(function (r) {
+    var preview = $('receiptPreview');
+    preview.src = r.url;
+    preview.classList.remove('hidden');
+    try { pendingReceiptThumb = scaledDataUrl(r.img, 800, 0.7); } catch (e) { pendingReceiptThumb = null; }
+    var ocrImage;
+    try { ocrImage = scaledDataUrl(r.img, 1600, 0.85); } /* iOS memory: never OCR full 12MP photo */
+    catch (e) { throw new Error('Photo too large for this phone memory — take photo again a little farther, then Scan again'); }
+    setStatus('scanStatus', '📷 Photo ready. Reading bill on this phone… first time downloads reading engine, please wait.');
+    return runOcr(ocrImage);
   }).then(function (result) {
     $('scanProgress').style.width = '100%';
     var text = result && result.data ? result.data.text : '';
-    if (!text || !text.trim()) throw new Error('No text found in photo');
+    if (!text || !text.trim()) throw new Error('No text found in photo — clearer, straight, full-bill photo needed');
     var parsed = parseReceiptText(text);
     if (!parsed.amount) {
-      $('scanStatus').textContent = 'Photo read, but total amount not found. Type amount manually — photo preview is kept. Or Scan again with a clearer, straight photo.';
+      setStatus('scanStatus', '⚠️ Photo read, but total amount not found. Type amount manually — photo is kept. Or Scan again with clearer photo.', true);
+      $('retryScanBtn').classList.remove('hidden');
       if (parsed.description) $('expDesc').value = parsed.description;
       if (parsed.date) $('expDate').value = parsed.date;
       if (parsed.category) $('expCategory').value = parsed.category;
       return;
     }
-    $('scanStatus').textContent = 'Receipt read. Amount highlighted — please verify it matches the bill, then Save.';
+    setStatus('scanStatus', '✅ Receipt read. Amount ₹' + parsed.amount + ' highlighted — verify it matches the bill, then Save.');
     fillExpenseForm(parsed, 'Receipt');
   }).catch(function (err) {
-    $('scanStatus').textContent = 'Could not read this photo (' + (err.message || err) + '). Photo preview kept — fill form manually, or Scan again with a clearer photo.';
-  });
+    $('scanProgress').style.width = '0%';
+    setStatus('scanStatus', '⚠️ Could not read this photo: ' + ((err && err.message) || err) +
+      '. Photo preview is kept — fill form manually, or tap Retry reading / Scan again.', true);
+    $('retryScanBtn').classList.remove('hidden');
+  }).then(function () { ocrBusy = false; });
 }
 function initAutoFill() {
+  setupVoiceUI();
   $('speakBtn').addEventListener('click', startVoice);
   $('speakAgainBtn').addEventListener('click', startVoice);
   $('homeSpeakBtn').addEventListener('click', startVoice);
@@ -693,15 +802,20 @@ function initAutoFill() {
   function openScan() {
     showScreen('add');
     $('scanPanel').classList.remove('hidden');
-    $('scanStatus').textContent = 'Take a clear, straight photo of the full bill, or choose a saved photo.';
+    setStatus('scanStatus', '📷 Tap Take photo or Choose photo. Clear, straight photo of full bill reads best.');
+    $('scanPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   $('scanBtn').addEventListener('click', openScan);
   $('homeScanBtn').addEventListener('click', openScan);
   $('scanAgainBtn').addEventListener('click', openScan);
+  $('retryScanBtn').addEventListener('click', function () {
+    if (lastReceiptFile) handleReceiptFile(lastReceiptFile);
+    else openScan();
+  });
   $('takePhotoBtn').addEventListener('click', function () { $('receiptCamera').click(); });
   $('choosePhotoBtn').addEventListener('click', function () { $('receiptFile').click(); });
-  $('receiptCamera').addEventListener('change', function () { handleReceiptFile(this.files[0]); this.value = ''; });
-  $('receiptFile').addEventListener('change', function () { handleReceiptFile(this.files[0]); this.value = ''; });
+  $('receiptCamera').addEventListener('change', function () { var f = this.files && this.files[0]; this.value = ''; handleReceiptFile(f); });
+  $('receiptFile').addEventListener('change', function () { var f = this.files && this.files[0]; this.value = ''; handleReceiptFile(f); });
 }
 
 /* Exposed for headless tests */
@@ -711,5 +825,6 @@ window.__expenseTracker = {
   setEntries: function (list) { entries = list; saveEntries(entries); renderAll(); },
   paidInMonth: paidInMonth, dueEntries: dueEntries, sum: sum,
   buildCsv: buildCsv, inr: inr, seedData: seedData,
-  parseVoiceText: parseVoiceText, parseReceiptText: parseReceiptText, guessCategory: guessCategory
+  parseVoiceText: parseVoiceText, parseReceiptText: parseReceiptText, guessCategory: guessCategory,
+  speechSupported: function () { return !!speechCtor(); }, isIOS: isIOS, handleReceiptFile: handleReceiptFile
 };

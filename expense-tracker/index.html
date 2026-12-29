@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Expenses">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=1.2">
 </head>
 <body>
 <header class="app-header">
@@ -69,9 +69,11 @@
         <button type="button" class="quick-btn" id="scanBtn">📷<span>Scan receipt photo</span></button>
       </div>
       <div id="voicePanel" class="autofill-panel hidden">
-        <div id="voiceStatus" class="hint" role="status"></div>
-        <label>Type or paste what you said
-          <textarea id="voiceText" rows="2" placeholder="e.g. 500 petrol today"></textarea>
+        <div id="voiceStatus" class="status-line" role="status" aria-live="polite"></div>
+        <p class="hint" id="voiceSteps"></p>
+        <label>Tap here, then tap the 🎤 mic on your iPhone keyboard and speak
+          <span class="hint">(or type) — e.g. “500 petrol today”</span>
+          <textarea id="voiceText" rows="2" placeholder="Tap here → keyboard 🎤 → say: 500 petrol today"></textarea>
         </label>
         <div class="panel-actions">
           <button type="button" class="ghost small-btn" id="voiceParseBtn">Fill form from text</button>
@@ -83,10 +85,11 @@
           <button type="button" class="ghost small-btn" id="takePhotoBtn">📷 Take photo</button>
           <button type="button" class="ghost small-btn" id="choosePhotoBtn">🖼️ Choose photo</button>
           <button type="button" class="ghost small-btn hidden" id="scanAgainBtn">Scan again</button>
+          <button type="button" class="ghost small-btn hidden" id="retryScanBtn">↻ Retry reading</button>
         </div>
-        <input id="receiptCamera" type="file" accept="image/*" capture="environment" class="hidden">
-        <input id="receiptFile" type="file" accept="image/*" class="hidden">
-        <div id="scanStatus" class="hint" role="status"></div>
+        <input id="receiptCamera" type="file" accept="image/*,.heic,.heif" capture="environment" class="hidden">
+        <input id="receiptFile" type="file" accept="image/*,.heic,.heif" class="hidden">
+        <div id="scanStatus" class="status-line" role="status" aria-live="polite"></div>
         <div class="scan-progress hidden" id="scanProgressWrap"><div id="scanProgress"></div></div>
         <img id="receiptPreview" class="receipt-preview hidden" alt="Receipt photo preview">
         <p class="hint">Photo is read on this phone only — it is not uploaded. A small copy saves with the entry if phone storage allows.</p>
@@ -195,7 +198,7 @@
 
   <footer class="help">
     <p><strong>How data works:</strong> Entries you add here save on this phone only, and the app works offline after first load. Your Google Drive Purchase Tracker and Expense Tracker sheets are the master record — Muse updates them when you send a bill photo. Use Export CSV to move phone entries to Drive.</p>
-    <p class="version">Seenu Expense Tracker v1.1 · Starting entries from Dec 2026 can be edited or deleted.</p>
+    <p class="version">Seenu Expense Tracker v1.2 · Starting entries from Dec 2026 can be edited or deleted.</p>
   </footer>
 </main>
 
@@ -208,6 +211,6 @@
 </nav>
 
 <div id="toast" class="toast hidden"></div>
-<script src="script.js"></script>
+<script src="script.js?v=1.2"></script>
 </body>
 </html>
