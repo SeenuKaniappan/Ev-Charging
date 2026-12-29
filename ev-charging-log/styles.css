@@ -240,6 +240,7 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .reminder-box{border:1px solid #1f5b6b;border-radius:16px;padding:12px;margin:12px 0;background:#0d242e}
 .reminder-toggle-row small{color:var(--muted,#9fd8c3)}
 .reminder-chips .chip{flex:1 1 0;min-width:0}
+.charger-power-chips .chip{flex:1 1 30%;min-width:0;padding:10px 6px}
 .reminder-card{border-color:#8a6d1f}
 .reminder-card.due{border-color:#ffb703;background:#2a2110}
 .reminder-item{padding:8px 0;border-top:1px solid #1d4552}

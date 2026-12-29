@@ -107,6 +107,11 @@ function typeOfModel(name) {
 const CUSTOM_MODEL = '__custom__';
 const PROVIDERS = ['Home', 'Tata Power EZ Charge', 'Statiq', 'ChargeZone', 'Zeon Charging', 'Jio-bp Pulse', 'BPCL', 'IOCL', 'HPCL', 'Kazam', 'Relux Electric', 'Shell Recharge', 'Ather Grid', 'Tesla', 'ChargePoint', 'Ionity', 'Other'];
 let chargeType = 'AC';
+// v3.27 charger power per session: choice is 'unsure', 'custom', or a
+// chip value as string (e.g. '3.3', '60'). Saved as chargerPowerKw.
+const CHARGER_POWERS = { AC: [3.3, 7.4, 11, 22], DC: [30, 50, 60, 120, 150, 240] };
+let chargerPowerChoice = 'unsure';
+let chargerPowerTouched = false;
 let providerTouched = false;
 let chargeTypeTouched = false;
 let endSocBeforeFull = '';
@@ -182,6 +187,8 @@ function sanitizeSessionRecord(raw) {
     provider: raw.provider ? str(raw.provider, 80) : null,
     providerOther: str(raw.providerOther, 80),
     chargeType: ['AC', 'DC', 'unsure'].includes(raw.chargeType) ? raw.chargeType : null,
+    chargerPowerKw: (num(raw.chargerPowerKw) > 0 && num(raw.chargerPowerKw) <= 1000)
+      ? num(raw.chargerPowerKw) : null,
     odometerKm: num(raw.odometerKm),
     chargedToFull: !!raw.chargedToFull,
     note: str(raw.note, 500),
@@ -627,6 +634,8 @@ function readForm() {
     provider: $('provider').value || null,
     providerOther: $('provider').value === 'Other' ? $('providerOther').value.trim() : '',
     chargeType: chargeType,
+    chargerPowerKw: selectedChargerPowerKw(),
+    chargerPowerChoice: chargerPowerChoice,
     odometerKm: numOrNull('odometerKm'),
     chargedToFull: $('chargedToFull').checked,
     note: $('note').value.trim(),
@@ -664,6 +673,10 @@ function validate(v) {
   if (v.odometerKm != null && (!isFinite(v.odometerKm) || v.odometerKm < 0)) return 'Vehicle kilometre reading (odometer) must be 0 or more.';
   if (v.unitsOverride != null && (!isFinite(v.unitsOverride) || v.unitsOverride <= 0)) return 'Actual units from meter must be more than 0, or leave it blank.';
   if (v.totalCostOverride != null && (!isFinite(v.totalCostOverride) || v.totalCostOverride < 0)) return 'Total cost paid must be 0 or more, or leave it blank.';
+  if (v.chargerPowerChoice === 'custom' &&
+      (v.chargerPowerKw == null || !isFinite(v.chargerPowerKw) || v.chargerPowerKw <= 0 || v.chargerPowerKw > 1000)) {
+    return 'Custom charger power must be more than 0 kW, or choose Not sure.';
+  }
   return null;
 }
 function buildSession(v, existing) {
@@ -716,6 +729,8 @@ function buildSession(v, existing) {
     provider: v.provider || null,
     providerOther: v.providerOther || '',
     chargeType: v.chargeType || null,
+    chargerPowerKw: (v.chargerPowerKw != null && isFinite(Number(v.chargerPowerKw)) && Number(v.chargerPowerKw) > 0)
+      ? round2(Number(v.chargerPowerKw)) : null,
     odometerKm: v.odometerKm != null ? v.odometerKm : null,
     chargedToFull: !!v.chargedToFull,
     note: v.note || '',
@@ -767,7 +782,9 @@ function updatePreview() {
     fmtNum(c.consumedKwh) + ' kWh · ' + (v.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(c.cost) +
     ' · ' + fmtMoney(c.pricePerKwh) + '/kWh · ' + fmtMoney(c.costPerPercent) + ' per %' +
     (c.consumedEstimated ? ' · incl. ' + fmtNum(c.lossPct) + '% charging loss estimate' : '') +
-    (dur != null ? ' · ' + fmtDuration(dur) : '') + odometerWarning(v);
+    (dur != null ? ' · ' + fmtDuration(dur) : '') +
+    (chargerLabel(v.chargeType, v.chargerPowerKw) ? ' · ' + chargerLabel(v.chargeType, v.chargerPowerKw) : '') +
+    odometerWarning(v);
 }
 
 function renderFinish() {
@@ -804,6 +821,7 @@ function renderFinish() {
       const updated = buildSession(
         { date: s.date, startTime: s.startTime, endTime: endTime, startSoc: s.startSoc, endSoc: endSoc, location: s.location,
           provider: s.provider || null, providerOther: s.providerOther || '', chargeType: s.chargeType || null,
+          chargerPowerKw: s.chargerPowerKw != null ? s.chargerPowerKw : null,
           odometerKm: s.odometerKm != null ? s.odometerKm : null, chargedToFull: endSoc === 100,
           note: s.note || '', locationName: s.locationName || '',
           unitsOverride: s.unitsOverride != null ? s.unitsOverride : null,
@@ -1230,7 +1248,8 @@ function renderSummary() {
 function historySearchMatches(s, query) {
   if (!query) return true;
   const hay = [s.locationName, providerLabel(s), s.provider, s.providerOther, s.note,
-    sessionVehicleName(s), s.location, s.chargeType, s.date, fmtDate(s.date)]
+    sessionVehicleName(s), s.location, s.chargeType,
+    s.chargerPowerKw != null ? s.chargerPowerKw + ' kW' : '', s.date, fmtDate(s.date)]
     .filter(Boolean).join(' ').toLowerCase();
   return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
@@ -1274,7 +1293,7 @@ function renderHistory() {
     if (finished) extraBits.push(energy.consumedEstimated
       ? 'Electricity used estimated' + (s.chargingLossPct != null ? ', including ' + fmtNum(Number(s.chargingLossPct)) + '% charging loss' : '')
       : 'Electricity used actual, from bill/meter');
-    if (s.chargeType && s.chargeType !== 'unsure') extraBits.push(s.chargeType + ' charger');
+    if (chargerLabel(s.chargeType, s.chargerPowerKw)) extraBits.push(chargerLabel(s.chargeType, s.chargerPowerKw));
     if (prov && prov !== startPlace) extraBits.push(esc(prov));
     if (isFinite(Number(s.latitude)) && isFinite(Number(s.longitude)) &&
         Math.abs(Number(s.latitude)) <= 90 && Math.abs(Number(s.longitude)) <= 180 &&
@@ -1444,7 +1463,9 @@ function resetForm() {
   pickedLat = null;
   pickedLng = null;
   setProvider('Home');
+  chargerPowerTouched = false;
   setChargeType('AC');
+  applyDefaultChargerPower();
   $('chargedToFull').checked = false;
   $('odometerKm').value = '';
   $('locationName').value = '';
@@ -1476,6 +1497,8 @@ function startEdit(id) {
   setProvider(s.provider || '');
   $('providerOther').value = s.providerOther || '';
   syncProviderOther();
+  chargerPowerTouched = true;
+  setChargerPowerFromSession(s);
   setChargeType(s.chargeType || (s.location === 'home' ? 'AC' : 'unsure'));
   $('chargedToFull').checked = !!s.chargedToFull;
   $('endSoc').disabled = !!s.chargedToFull;
@@ -1484,7 +1507,7 @@ function startEdit(id) {
   $('unitsOverride').value = s.unitsOverride != null ? s.unitsOverride : '';
   $('totalCostOverride').value = s.totalCostOverride != null ? s.totalCostOverride : '';
   $('note').value = s.note || '';
-  $('moreDetails').open = !!(s.provider || s.odometerKm != null || s.note || s.locationName ||
+  $('moreDetails').open = !!(s.provider || s.chargerPowerKw != null || s.odometerKm != null || s.note || s.locationName ||
     s.unitsOverride != null || s.totalCostOverride != null || s.chargedToFull);
   $('formTitle').textContent = 'Edit Charging Session';
   $('saveBtn').textContent = 'Save Changes';
@@ -1520,7 +1543,7 @@ function ensureAddDefaults() {
   if (!$('startTime').value || !isValidTimeStr($('startTime').value)) $('startTime').value = localTimeStr(d);
 }
 function clearFieldErrors() {
-  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride'].forEach((id) => {
+  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride', 'chargerPowerCustom'].forEach((id) => {
     const el = $(id);
     if (el) { el.classList.remove('field-error'); el.removeAttribute('aria-invalid'); }
   });
@@ -1543,7 +1566,8 @@ function showFormError(err, fieldIdOverride) {
       : /start battery/i.test(err) ? 'startSoc'
       : /odometer/i.test(err) ? 'odometerKm'
       : /actual units/i.test(err) ? 'unitsOverride'
-      : /total cost/i.test(err) ? 'totalCostOverride' : null;
+      : /total cost/i.test(err) ? 'totalCostOverride'
+      : /charger power/i.test(err) ? 'chargerPowerCustom' : null;
   }
   const el = fieldId ? $(fieldId) : msg;
   if (!el) return;
@@ -1610,7 +1634,8 @@ $('sessionForm').addEventListener('submit', (e) => {
     resetForm();
     renderAll();
     showHomeMessage(!savedOk4 ? SAVE_FAIL_MSG : (finished
-      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) + '.'
+      ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' kWh' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) +
+        (chargerLabel(s.chargeType, s.chargerPowerKw) ? ' · ' + chargerLabel(s.chargeType, s.chargerPowerKw) : '') + '.'
       : '✅ Charging started. Finish it later from the panel below.' +
         (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '')));
     showScreen('home');
@@ -2035,20 +2060,117 @@ function setProvider(name) { $('provider').value = name || ''; syncProviderOther
 function syncProviderOther() {
   $('providerOtherWrap').classList.toggle('hidden', $('provider').value !== 'Other');
 }
+// ---- Charger power chips (v3.27) ----
+function chargerLabel(type, kw) {
+  const power = kw != null && isFinite(Number(kw)) && Number(kw) > 0
+    ? ' · ' + fmtNum(Number(kw)) + ' kW' : '';
+  if (type === 'AC' || type === 'DC') return type + ' charger' + power;
+  return power ? fmtNum(Number(kw)) + ' kW charger' : '';
+}
+function selectedChargerPowerKw() {
+  if (chargerPowerChoice === 'unsure') return null;
+  if (chargerPowerChoice === 'custom') {
+    const el = $('chargerPowerCustom');
+    return !el || el.value === '' ? null : Number(el.value);
+  }
+  const n = Number(chargerPowerChoice);
+  return isFinite(n) && n > 0 ? n : null;
+}
+function renderChargerPowerChips() {
+  const wrap = $('chargerPowerWrap');
+  const box = $('chargerPowerChips');
+  if (!wrap || !box) return;
+  // Not-sure type: hide power selection (saved as unknown), unless an
+  // existing custom value is being preserved on edit.
+  const show = chargeType === 'AC' || chargeType === 'DC' || chargerPowerChoice === 'custom';
+  wrap.classList.toggle('hidden', !show);
+  if (!show) return;
+  const powers = CHARGER_POWERS[chargeType] || [];
+  // A chip from the other type no longer applies.
+  if (chargerPowerChoice !== 'unsure' && chargerPowerChoice !== 'custom' &&
+      !powers.includes(Number(chargerPowerChoice))) {
+    chargerPowerChoice = 'unsure';
+  }
+  const chip = (value, label) => '<button type="button" class="chip' +
+    (chargerPowerChoice === value ? ' active' : '') +
+    '" data-charger-power="' + value + '">' + label + '</button>';
+  box.innerHTML = powers.map((kw) => chip(String(kw), fmtNum(kw) + ' kW')).join('') +
+    chip('custom', 'Custom') + chip('unsure', 'Not sure');
+  box.querySelectorAll('[data-charger-power]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      chargerPowerTouched = true;
+      chargerPowerChoice = btn.getAttribute('data-charger-power');
+      renderChargerPowerChips();
+      if (chargerPowerChoice === 'custom') {
+        try { $('chargerPowerCustom').focus(); } catch (e) {}
+      }
+      updatePreview();
+    });
+  });
+  $('chargerPowerCustomWrap').classList.toggle('hidden', chargerPowerChoice !== 'custom');
+}
+function applyDefaultChargerPower() {
+  // New AC entry: preselect Settings charger power (chip if it matches,
+  // otherwise Custom with that value). No Settings value -> Not sure.
+  const kw = Number(settings.chargerKw);
+  if (chargeType === 'AC' && isFinite(kw) && kw > 0) {
+    if (CHARGER_POWERS.AC.includes(kw)) {
+      chargerPowerChoice = String(kw);
+    } else {
+      chargerPowerChoice = 'custom';
+      $('chargerPowerCustom').value = kw;
+    }
+  } else {
+    chargerPowerChoice = 'unsure';
+    $('chargerPowerCustom').value = '';
+  }
+  renderChargerPowerChips();
+}
+function setChargerPowerFromSession(s) {
+  const kw = s && s.chargerPowerKw != null && isFinite(Number(s.chargerPowerKw)) &&
+    Number(s.chargerPowerKw) > 0 ? Number(s.chargerPowerKw) : null;
+  if (kw == null) {
+    chargerPowerChoice = 'unsure';
+    $('chargerPowerCustom').value = '';
+    return;
+  }
+  const powers = CHARGER_POWERS[s.chargeType] || [];
+  if (powers.includes(kw)) {
+    chargerPowerChoice = String(kw);
+    $('chargerPowerCustom').value = '';
+  } else {
+    chargerPowerChoice = 'custom';
+    $('chargerPowerCustom').value = kw;
+  }
+}
 function setChargeType(type) {
   chargeType = type || 'unsure';
   document.querySelectorAll('[data-charge-type]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-charge-type') === chargeType);
   });
+  renderChargerPowerChips();
 }
 buildProviderOptions();
 setChargeType('AC');
 document.querySelectorAll('[data-charge-type]').forEach((btn) => {
   btn.addEventListener('click', () => {
     chargeTypeTouched = true;
-    setChargeType(btn.getAttribute('data-charge-type'));
+    const type = btn.getAttribute('data-charge-type');
+    if (type === 'unsure') {
+      // Explicit Not sure: power is unknown too.
+      chargerPowerTouched = true;
+      chargerPowerChoice = 'unsure';
+    }
+    setChargeType(type);
+    // Switching back to AC without ever choosing power: restore the
+    // Settings default chip. DC has no default -> Not sure.
+    if (type === 'AC' && !chargerPowerTouched) applyDefaultChargerPower();
+    updatePreview();
   });
 });
+if ($('chargerPowerCustom')) {
+  $('chargerPowerCustom').addEventListener('input', updatePreview);
+}
 $('provider').addEventListener('change', () => { providerTouched = true; syncProviderOther(); });
 $('location').addEventListener('change', () => {
   const loc = $('location').value;
@@ -2855,7 +2977,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.26';
+const APP_VERSION = '3.27';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3150,7 +3272,7 @@ function csvCell(value) {
 
 function buildSessionsCsv(rows) {
   const header = [
-    'Date', 'Vehicle', 'Start Time', 'End Time', 'Location', 'Provider', 'Charging Type',
+    'Date', 'Vehicle', 'Start Time', 'End Time', 'Location', 'Provider', 'Charging Type', 'Charger Power (kW)',
     'Start Battery %', 'End Battery %', 'Battery Increase %', 'Units (kWh)',
     'Cost (INR)', 'Price per kWh (INR)', 'Cost per % (INR)', 'Tariff (INR/unit)',
     'Duration (min)', 'Odometer (km)', 'Km Since Last Charge', 'Cost per Km (INR)',
@@ -3177,6 +3299,7 @@ function buildSessionsCsv(rows) {
       s.location === 'home' ? 'Home' : (s.location === 'outside' ? 'Outside' : (s.location || '')),
       providerLabel(s),
       s.chargeType === 'unsure' ? 'Not sure' : (s.chargeType || ''),
+      s.chargerPowerKw != null ? s.chargerPowerKw : '',
       s.startSoc,
       s.endSoc,
       increase,
@@ -3507,6 +3630,7 @@ function parseAutoSyncCsvText(text) {
       location: String(get('Location') || '').trim().toLowerCase() === 'outside' ? 'outside' : 'home',
       provider: unguard(get('Provider')).trim() || null,
       chargeType: chargeRaw === 'Not sure' ? 'unsure' : (chargeRaw || null),
+      chargerPowerKw: numOrNull(get('Charger Power (kW)')),
       tariffUsed: numOrNull(get('Tariff (INR/unit)')),
       unitsKwh: numOrNull(get('Units (kWh)')),
       costInr: numOrNull(get('Cost (INR)')),
