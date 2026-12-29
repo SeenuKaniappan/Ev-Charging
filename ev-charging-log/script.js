@@ -3165,7 +3165,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.36';
+const APP_VERSION = '3.37';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5558,7 +5558,59 @@ function maybeNotifyLowBattery(reading, limit) {
     return true;
   } catch (e) { return false; }
 }
+// v3.37 Animated Design 2: lightning battery pill on Home, always visible,
+// with remaining range estimate. Tap opens detail (source/date/range/limit).
+var batteryPillDetailOpen = false;
+function renderBatteryPill() {
+  const pill = $('batteryPill');
+  if (!pill) return;
+  const limit = Number(settings.lowBatteryLimitPct) || 20;
+  const reading = lowBatteryReading();
+  const text = $('batteryPillText');
+  pill.classList.remove('is-good', 'is-mid', 'is-low', 'is-none');
+  let detailHtml;
+  if (!reading) {
+    pill.classList.add('is-none');
+    if (text) text.textContent = '--%';
+    pill.setAttribute('aria-label', 'Battery percentage unknown. Tap for details');
+    detailHtml = '<strong>Battery --%</strong><br>No battery entry yet. Add a charging or trip entry and your last known battery will show here.<br>' +
+      'Warning limit <strong>' + esc(limit) + '%</strong>';
+  } else {
+    const rangeKm = lowBatteryRangeKm(reading);
+    const state = reading.soc <= limit ? 'is-low' : (reading.soc > 50 ? 'is-good' : 'is-mid');
+    pill.classList.add(state);
+    if (text) text.textContent = fmtNum(reading.soc) + '% · ' + rangeKm + ' km';
+    pill.setAttribute('aria-label', 'Battery ' + fmtNum(reading.soc) + ' percent, estimated range ' +
+      rangeKm + ' kilometres. Tap for details');
+    const when = fmtDate(reading.date) + (reading.time ? ', ' + fmtTime(reading.time) : '');
+    detailHtml = '<strong>Battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
+      esc(reading.vehicle.name || 'Vehicle') + '<br>' +
+      'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
+      'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
+      'Warning limit <strong>' + esc(limit) + '%</strong>' +
+      (reading.soc <= limit ? ' · <strong>Battery low</strong>' : '') + '<br>' +
+      '<small>Based on your last entry. The app cannot read live car battery directly.</small>';
+  }
+  pill.setAttribute('aria-expanded', batteryPillDetailOpen ? 'true' : 'false');
+  const detail = $('batteryPillDetail');
+  if (detail) {
+    detail.innerHTML = detailHtml +
+      '<button type="button" id="batteryPillSettingsBtn" class="secondary">Low battery settings</button>';
+    detail.classList.toggle('hidden', !batteryPillDetailOpen);
+    const btn = $('batteryPillSettingsBtn');
+    if (btn) btn.addEventListener('click', () => {
+      showScreen('settings');
+      const sec = $('lowBatterySection');
+      if (sec && sec.scrollIntoView) setTimeout(() => sec.scrollIntoView({ block: 'start' }), 60);
+    });
+  }
+}
+if ($('batteryPill')) $('batteryPill').addEventListener('click', () => {
+  batteryPillDetailOpen = !batteryPillDetailOpen;
+  renderBatteryPill();
+});
 function renderLowBattery() {
+  try { renderBatteryPill(); } catch (e) {}
   const card = $('lowBatteryCard');
   if (!card) return;
   const limit = Number(settings.lowBatteryLimitPct) || 20;

@@ -57,9 +57,13 @@
 <main>
 <div class="screen active" id="screen-home" data-screen="home">
   <div class="hello-block">
-    <h1>Hello 👋</h1>
-    <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
+    <div class="hello-text">
+      <h1>Hello 👋</h1>
+      <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
+    </div>
+    <button type="button" id="batteryPill" class="battery-pill is-none" aria-label="Battery percentage unknown. Tap for details" aria-expanded="false"><span class="battery-pill-bolt" aria-hidden="true">⚡</span><span id="batteryPillText">--%</span></button>
   </div>
+  <section id="batteryPillDetail" class="card battery-pill-detail hidden" aria-live="polite"></section>
   <p id="homeMessage" class="message home-message hidden" role="status"></p>
   <section id="lowBatteryCard" class="card low-battery-card hidden" aria-live="polite"></section>
   <section id="reminderCard" class="card reminder-card hidden" aria-live="polite"></section>
@@ -742,7 +746,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.36</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.37</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
