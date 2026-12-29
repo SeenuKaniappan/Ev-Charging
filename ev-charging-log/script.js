@@ -1294,10 +1294,10 @@ function renderHistory() {
       '<div class="session-stats">' +
         '<div class="session-stat"><small>' + (s.totalCostOverride != null ? 'ACTUAL PAID' : 'EST. COST') + '</small><strong>' +
           (finished && isFinite(s.costInr) ? fmtMoney(s.costInr) : '—') + '</strong></div>' +
-        '<div class="session-stat"><small>' + (energy.consumedEstimated ? 'USED kWh (EST.)' : 'USED kWh (ACTUAL)') + '</small><strong>' +
-          (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + (energy.consumedEstimated ? ' est.' : '') : '—') + '</strong></div>' +
+        '<div class="session-stat"><small>' + (energy.consumedEstimated ? 'UNITS CONSUMED (EST.)' : 'UNITS CONSUMED (ACTUAL)') + '</small><strong>' +
+          (finished && energy.consumedKwh != null ? fmtNum(energy.consumedKwh) + ' units' + (energy.consumedEstimated ? ' est.' : '') : '—') + '</strong></div>' +
         '<div class="session-stat"><small>RATE</small><strong>' +
-          (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/kWh' : '—') + '</strong></div>' +
+          (pricePerKwh != null ? fmtMoney(pricePerKwh) + '/unit' : '—') + '</strong></div>' +
       '</div>' +
       (extraBits.length ? '<div class="session-meta">' + extraBits.join(' · ') + '</div>' : '') +
       '<div class="session-actions">' +
@@ -2829,7 +2829,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.23';
+const APP_VERSION = '3.24';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
