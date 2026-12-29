@@ -51,7 +51,7 @@
 
 <header class="topbar">
   <div class="topbar-brand"><span class="topbar-icon" aria-hidden="true"><img src="icon.svg" alt=""></span><span>EV Charging Log</span></div>
-  <button type="button" id="bellBtn" class="bell-btn" aria-label="Premium reports and reminders">🔔</button>
+  <span class="topbar-actions"><button type="button" id="headerStationsBtn" class="bell-btn" aria-label="Find charging stations">📍</button><button type="button" id="headerSettingsBtn" class="bell-btn" aria-label="Settings">⚙</button><button type="button" id="bellBtn" class="bell-btn" aria-label="Premium reports and reminders">🔔</button></span>
 </header>
 
 <main>
@@ -97,7 +97,7 @@
     <div id="lastSix" class="month-chart" role="img" aria-label="Last 6 months charging cost chart"></div>
   </section>
 
-  <section class="card">
+  <section class="card" id="historySection">
     <h2>History</h2>
     <label class="sr-only" for="historySearch">Search history by location, provider or note</label>
     <input type="search" id="historySearch" class="history-search" placeholder="Search location, provider, note…" autocomplete="off">
@@ -372,6 +372,50 @@
     <p id="garageMessage" class="message" role="status"></p>
   </section>
 </div>
+<div class="screen" id="screen-trips" data-screen="trips">
+  <div class="hello-block"><h1>Trips 🛣️</h1><p class="car-line">Distance, battery used and cost per km</p></div>
+  <section class="card">
+    <h2>🛣️ Trips <span class="premium-badge">⭐ Premium</span></h2>
+    <p class="hint" id="tripsGateNote"></p>
+    <div id="tripsSummary"></div>
+    <button type="button" id="addTripBtn" class="gold-btn">＋ Add Trip</button>
+    <form id="tripForm" class="hidden" novalidate>
+      <h3 id="tripFormTitle">Add Trip</h3>
+      <label>Vehicle<select id="tripVehicle"></select></label>
+      <p class="hint hidden" id="tripPetrolNote">Trips for petrol / diesel / CNG vehicles are coming later. Please choose an electric or hybrid vehicle.</p>
+      <label>Date<input type="date" id="tripDate" required></label>
+      <div class="grid2">
+        <label>From (optional)<input type="text" id="tripFrom" placeholder="e.g. Kanchipuram" autocomplete="off"></label>
+        <label>To (optional)<input type="text" id="tripTo" placeholder="e.g. Chennai" autocomplete="off"></label>
+      </div>
+      <div class="field-label">Purpose (optional)</div>
+      <div class="chips" role="group" aria-label="Trip purpose">
+        <button type="button" class="chip" data-trip-purpose="Office">Office</button>
+        <button type="button" class="chip" data-trip-purpose="Family">Family</button>
+        <button type="button" class="chip" data-trip-purpose="Highway">Highway</button>
+        <button type="button" class="chip" data-trip-purpose="Other">Other</button>
+      </div>
+      <div class="grid2">
+        <label>Start odometer (km)<input type="number" id="tripStartOdo" min="0" step="1" inputmode="numeric" required placeholder="e.g. 19598"></label>
+        <label>Start battery (%)<input type="number" id="tripStartSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="e.g. 97"></label>
+      </div>
+      <div class="grid2">
+        <label>End odometer (km)<input type="number" id="tripEndOdo" min="0" step="1" inputmode="numeric" required placeholder="e.g. 19677"></label>
+        <label>End battery (%)<input type="number" id="tripEndSoc" min="0" max="100" step="1" inputmode="numeric" required placeholder="e.g. 80"></label>
+      </div>
+      <label>Charged during trip (+%, optional)<input type="number" id="tripCharged" min="0" max="200" step="1" inputmode="numeric" placeholder="0"></label>
+      <p class="hint">Start odometer and battery fill automatically from your last trip or charging entry. Change them if needed. Cost is estimated using your home electricity rate and charging loss from Settings.</p>
+      <label>Notes (optional)<input type="text" id="tripNotes" autocomplete="off" placeholder="e.g. Office trip"></label>
+      <div id="tripPreview" class="preview" aria-live="polite">Enter start and end odometer and battery % to see distance, battery used and estimated cost.</div>
+      <div class="actions"><button type="submit" class="primary" id="tripSaveBtn">Save Trip</button>
+      <button type="button" id="tripCancelBtn" class="secondary">Cancel</button></div>
+      <p id="tripMessage" class="message" role="status"></p>
+    </form>
+    <div id="tripList"></div>
+    <button type="button" id="exportTripsBtn" class="secondary">📤 Export Trips (CSV)</button>
+    <p id="tripsMessage" class="message" role="status"></p>
+  </section>
+</div>
 <div class="screen" id="screen-reports" data-screen="reports">
   <div class="hello-block"><h1>Reports ⭐</h1><p class="car-line">Premium · ₹150 lifetime</p></div>
   <div id="reportsVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter reports by vehicle"></div>
@@ -386,6 +430,7 @@
       <div><span>Year total</span><strong id="reportYearTotal">—</strong></div>
     </div>
   </section>
+  <section class="card"><h2>🛣️ Trips this month <span class="premium-badge">⭐ Premium</span></h2><div id="reportsTripSummary"></div></section>
   <button type="button" id="premiumBanner" class="premium-banner" aria-expanded="false" aria-controls="premiumSection">
     <span class="premium-banner-star" aria-hidden="true">⭐</span>
     <span class="premium-banner-text">
@@ -421,6 +466,7 @@
         <tr><th scope="row">Charging company report</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Home vs Outside report</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">My Garage — service, insurance &amp; document records</th><td><span class="cmp-yes" aria-label="Included">✓</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
+        <tr><th scope="row">Trips — distance, battery used &amp; cost per km</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Multiple vehicles (car, scooter &amp; bike)</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Charging reminder</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
         <tr><th scope="row">Scan receipt or screenshot</th><td><span class="cmp-no" aria-label="Not included">—</span></td><td><span class="cmp-yes" aria-label="Included">✓</span></td></tr>
@@ -602,7 +648,7 @@
 
   <section class="card" id="backupSection">
     <h2>🛡️ Backup &amp; Restore</h2>
-    <p class="hint">Free for everyone. Backup saves all charging records, My Garage vehicles, records, document details, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
+    <p class="hint">Free for everyone. Backup saves all charging records, trips, My Garage vehicles, records, document details, vehicle settings and saved locations in one file. Keep the file in Google Drive, WhatsApp or email. On a new phone, restore the file to get your records back.</p>
     <p id="backupStatus" class="message" role="status"></p>
     <p id="autoBackupSettingsStatus" class="hint" role="status"></p>
     <div class="actions backup-actions">
@@ -663,7 +709,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.30</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.31</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -672,11 +718,11 @@
 </main>
 <nav class="bottom-nav" aria-label="Main navigation">
   <button type="button" data-nav="home" class="active" aria-label="Home"><span>⌂</span><small>Home</small></button>
+  <button type="button" data-nav="history" aria-label="History"><span>◷</span><small>History</small></button>
   <button type="button" data-nav="add" aria-label="Add charging"><span>＋</span><small>Add</small></button>
-  <button type="button" data-nav="stations" aria-label="Find charging stations"><span>📍</span><small>Stations</small></button>
   <button type="button" data-nav="garage" aria-label="My Garage"><span>🚗</span><small>Garage</small></button>
+  <button type="button" data-nav="trips" aria-label="Trips"><span>🛣️</span><small>Trips</small></button>
   <button type="button" data-nav="reports" aria-label="Reports"><span>▥</span><small>Reports</small></button>
-  <button type="button" data-nav="settings" aria-label="Settings"><span>⚙</span><small>Settings</small></button>
 </nav>
 
 <section id="mapModal" class="map-modal hidden" aria-live="polite">

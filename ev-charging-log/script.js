@@ -287,6 +287,34 @@ function sanitizeGarageList(rawList, fn, prefix) {
     seen.add(x.id); return true;
   });
 }
+const TRIP_PURPOSES = ['Office','Family','Highway','Other'];
+function sanitizeTripRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isValidDateStr(raw.date)) return null;
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Number(v));
+  const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id : null;
+  const vehicleId = (typeof raw.vehicleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.vehicleId)) ? raw.vehicleId : null;
+  if (!vehicleId) return null;
+  const startOdo = num(raw.startOdometerKm), endOdo = num(raw.endOdometerKm);
+  const startSoc = num(raw.startSoc), endSoc = num(raw.endSoc);
+  const charged = num(raw.chargedDuringPct) || 0;
+  if (startOdo == null || endOdo == null || endOdo <= startOdo) return null;
+  if (startSoc == null || endSoc == null || startSoc < 0 || startSoc > 100 || endSoc < 0 || endSoc > 100) return null;
+  if (charged < 0 || charged > 200 || startSoc - endSoc + charged <= 0) return null;
+  const pos = (v) => (num(v) != null && num(v) > 0 ? num(v) : null);
+  return { id: id, vehicleId: vehicleId, date: raw.date,
+    fromPlace: String(raw.fromPlace || '').slice(0, 120),
+    toPlace: String(raw.toPlace || '').slice(0, 120),
+    purpose: TRIP_PURPOSES.includes(raw.purpose) ? raw.purpose : '',
+    startOdometerKm: startOdo, endOdometerKm: endOdo,
+    startSoc: startSoc, endSoc: endSoc, chargedDuringPct: charged,
+    notes: String(raw.notes || '').slice(0, 500),
+    batteryKwhSnapshot: pos(raw.batteryKwhSnapshot),
+    rateUsed: num(raw.rateUsed) != null && num(raw.rateUsed) >= 0 ? num(raw.rateUsed) : null,
+    chargingLossPct: num(raw.chargingLossPct) != null && num(raw.chargingLossPct) >= 0 && num(raw.chargingLossPct) <= 50 ? num(raw.chargingLossPct) : null,
+    createdAt: pos(raw.createdAt) || Date.now(),
+    updatedAt: pos(raw.updatedAt) || Date.now() };
+}
 function sanitizeSettingsRecord(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = Object.assign({}, DEFAULT_SETTINGS, src);
@@ -324,6 +352,7 @@ function sanitizeSettingsRecord(raw) {
     out.vehicles.some((v) => v.id === src.selectedVehicleId) ? src.selectedVehicleId : null;
   out.garageRecords = sanitizeGarageList(src.garageRecords, sanitizeGarageRecord, 'garage-record');
   out.garageDocuments = sanitizeGarageList(src.garageDocuments, sanitizeGarageDocument, 'garage-doc');
+  out.trips = sanitizeGarageList(src.trips, sanitizeTripRecord, 'trip');
   return out;
 }
 function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
@@ -346,6 +375,7 @@ function ensureVehicles(s) {
   }
   if (!Array.isArray(s.garageRecords)) s.garageRecords = [];
   if (!Array.isArray(s.garageDocuments)) s.garageDocuments = [];
+  if (!Array.isArray(s.trips)) s.trips = [];
   const defaults = s.vehicles.filter((v) => v.isDefault);
   if (!defaults.length) {
     const d = s.vehicles.find((v) => v.id === s.selectedVehicleId) || s.vehicles[0];
@@ -1482,7 +1512,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -3041,7 +3071,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.30';
+const APP_VERSION = '3.31';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3063,7 +3093,7 @@ const FEATURE_ACCESS = {
   reportsChart: 'premium', petrolSavings: 'premium', costPerKmReport: 'premium',
   providerReport: 'premium', homeVsOutside: 'premium', scanReceipt: 'premium',
   exportDrive: 'premium', autoSyncDrive: 'premium',
-  multipleVehicles: 'premium', chargingReminder: 'premium', noAds: 'premium'
+  multipleVehicles: 'premium', chargingReminder: 'premium', noAds: 'premium', trips: 'premium'
 };
 // Entitlement states: 'unknown' (not checked with Play yet), 'free',
 // 'premium', 'pending' (payment started, not completed - grants nothing).
@@ -3493,6 +3523,7 @@ function buildBackupObject() {
     selectedVehicleId: settings.selectedVehicleId,
     garageRecords: (settings.garageRecords || []).map((r) => Object.assign({}, r)),
     garageDocuments: (settings.garageDocuments || []).map((d) => Object.assign({}, d)),
+    trips: (settings.trips || []).map((t) => Object.assign({}, t)),
     sessions: sessions.map((s) => Object.assign({}, s)),
     savedLocations: savedLocations.slice()
   };
@@ -3525,8 +3556,8 @@ function renderBackupStatus() {
 async function backupMyData() {
   const msg = $('backupMessage');
   if (!sessions.length && !(settings.garageRecords || []).length &&
-      !(settings.garageDocuments || []).length && settings.vehicles.length <= 1) {
-    msg.textContent = 'No records yet — add a charging session or a My Garage record first, then take a backup.';
+      !(settings.garageDocuments || []).length && !(settings.trips || []).length && settings.vehicles.length <= 1) {
+    msg.textContent = 'No records yet — add a charging session, trip or a My Garage record first, then take a backup.';
     return;
   }
   const filename = backupFilename();
@@ -3615,6 +3646,9 @@ function parseBackupText(text) {
     garageDocuments: sanitizeGarageList(
       Array.isArray(data.garageDocuments) ? data.garageDocuments
         : (data.settings && data.settings.garageDocuments), sanitizeGarageDocument, 'garage-doc'),
+    trips: sanitizeGarageList(
+      Array.isArray(data.trips) ? data.trips
+        : (data.settings && data.settings.trips), sanitizeTripRecord, 'trip'),
     totalInFile: data.sessions.length,
     invalidCount: invalid,
     savedLocations: Array.isArray(data.savedLocations)
@@ -3820,11 +3854,23 @@ function planRestore(backup) {
     });
     return out;
   };
+  const tripsToAdd = []; const tripsToUpdate = [];
+  const existingTrips = {};
+  (settings.trips || []).forEach((t) => { existingTrips[String(t.id)] = t; });
+  (backup.trips || []).forEach((raw) => {
+    const item = Object.assign({}, raw);
+    item.vehicleId = vehicleIdMap[item.vehicleId] ||
+      (settings.vehicles.some((v) => v.id === item.vehicleId) ? item.vehicleId : fallbackVehicleId);
+    const existing = existingTrips[String(item.id)];
+    if (!existing) { existingTrips[String(item.id)] = item; tripsToAdd.push(item); }
+    else if ((item.updatedAt || 0) > (existing.updatedAt || 0)) tripsToUpdate.push(item);
+  });
   return { toAdd: toAdd, duplicateCount: duplicates,
     vehiclesToAdd: vehiclesToAdd, vehicleIdMap: vehicleIdMap,
     vehicleUpdates: vehicleUpdates,
     garageRecordsToAdd: mapGarage(backup.garageRecords, settings.garageRecords || []),
     garageDocumentsToAdd: mapGarage(backup.garageDocuments, settings.garageDocuments || []),
+    tripsToAdd: tripsToAdd, tripsToUpdate: tripsToUpdate,
     selectedVehicleId: fallbackVehicleId };
 }
 function clearRestorePreview() {
@@ -3848,6 +3894,7 @@ function showRestorePreview(backup, sourceLabel) {
     'Backup from ' + (sourceLabel || 'backup file') + ' · ' + when + ' · Vehicle: ' + vehicle + ' · ' +
     backup.totalInFile + ' charging records in backup · ' + plan.toAdd.length + ' new · ' +
     ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) + ' new My Garage items · ' +
+    ((plan.tripsToAdd || []).length) + ' new trips · ' +
     plan.duplicateCount + ' duplicates (will be skipped)' +
     (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
   // Only pre-tick settings restore when this phone has no saved settings.
@@ -3887,6 +3934,7 @@ function confirmRestore() {
   // Merge only: append new records, union saved locations, never delete.
   ensureVehicles(settings);
   const addedVehicles = plan.vehiclesToAdd || [];
+  const keptTripsBeforeRestore = (settings.trips || []).slice();
   const mergedGarageRecords = (settings.garageRecords || []).concat(plan.garageRecordsToAdd || []);
   const mergedGarageDocuments = (settings.garageDocuments || []).concat(plan.garageDocumentsToAdd || []);
   if (restoreSettings) {
@@ -3917,6 +3965,12 @@ function confirmRestore() {
   }
   settings.garageRecords = mergedGarageRecords;
   settings.garageDocuments = mergedGarageDocuments;
+  const mergedTrips = keptTripsBeforeRestore.slice();
+  (plan.tripsToUpdate || []).forEach((u) => {
+    const i = mergedTrips.findIndex((t) => String(t.id) === String(u.id));
+    if (i >= 0) mergedTrips[i] = u;
+  });
+  settings.trips = mergedTrips.concat(plan.tripsToAdd || []);
   ensureVehicles(settings);
   formVehicleId = settings.selectedVehicleId;
   sessions = sessions.concat(plan.toAdd);
@@ -3933,7 +3987,7 @@ function confirmRestore() {
   try { scheduleDriveAutoSync(); } catch (e) {}
   msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' charging records and ' +
     ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) +
-    ' My Garage items added, ' +
+    ' My Garage items and ' + ((plan.tripsToAdd || []).length) + ' trips added, ' +
     plan.duplicateCount + ' duplicates skipped' +
     (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
     (restoreSettings ? ' Vehicle and electricity-rate settings restored from backup.' : ' Your vehicle and electricity-rate settings were kept.') +
@@ -4200,7 +4254,7 @@ async function runDriveAutoSync() {
   renderDriveSync();
   try {
     const localGarageCount = (settings.garageRecords || []).length +
-      (settings.garageDocuments || []).length;
+      (settings.garageDocuments || []).length + (settings.trips || []).length;
     if (!sessions.length && !localGarageCount) {
       // Empty-phone guard (v3.25): never overwrite a Drive backup that has
       // records with an empty app. Prompt Restore instead.
@@ -4212,7 +4266,8 @@ async function runDriveAutoSync() {
           const parsedDrive = parseBackupText(dl.text);
           driveCount = parsedDrive.sessions.length +
             (parsedDrive.garageRecords || []).length +
-            (parsedDrive.garageDocuments || []).length;
+            (parsedDrive.garageDocuments || []).length +
+            (parsedDrive.trips || []).length;
         } else {
           const dlCsv = await downloadDriveFileText(DRIVE_SYNC_FILENAME, driveSyncState.fileId);
           if (dlCsv) {
@@ -4348,7 +4403,7 @@ async function restoreFromDrive() {
     if (dlJson) {
       driveSyncState.backupFileId = dlJson.fileId;
       try { backup = parseBackupText(dlJson.text); } catch (e) { backup = null; }
-      if (backup && (backup.sessions.length || (backup.garageRecords || []).length || (backup.garageDocuments || []).length)) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
+      if (backup && (backup.sessions.length || (backup.garageRecords || []).length || (backup.garageDocuments || []).length || (backup.trips || []).length)) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
       else backup = null; // empty/unreadable JSON: try the CSV below
     }
     if (!backup) {
@@ -4360,7 +4415,7 @@ async function restoreFromDrive() {
       }
     }
     saveDriveSyncState();
-    if (!backup || (!backup.totalInFile && !(backup.garageRecords || []).length && !(backup.garageDocuments || []).length)) {
+    if (!backup || (!backup.totalInFile && !(backup.garageRecords || []).length && !(backup.garageDocuments || []).length && !(backup.trips || []).length)) {
       clearRestorePreview();
       const text = 'No EV Charging Log backup with records was found in this Google Drive account. ' +
         'On your old phone, open the app, connect Google Drive and tap Backup now once, ' +
@@ -4438,8 +4493,9 @@ if (driveSyncState.connected && driveSyncState.pendingSync &&
 
 // ---- v3.1 premium redesign: screens, bottom nav, chips ----
 function showScreen(name) {
+  const screenName = name === 'history' ? 'home' : name;
   document.querySelectorAll('.screen').forEach((el) =>
-    el.classList.toggle('active', el.getAttribute('data-screen') === name));
+    el.classList.toggle('active', el.getAttribute('data-screen') === screenName));
   document.querySelectorAll('[data-nav]').forEach((btn) =>
     btn.classList.toggle('active', btn.getAttribute('data-nav') === name));
   window.scrollTo({ top: 0 });
@@ -4447,6 +4503,8 @@ function showScreen(name) {
   if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
   if (name === 'settings') { try { fillSettings(); } catch (e) {} }
   if (name === 'garage') { try { renderGarage(); } catch (e) {} }
+  if (name === 'trips') { try { renderTrips(); } catch (e) {} }
+  if (name === 'history') { const h = $('historySection'); if (h) setTimeout(() => h.scrollIntoView({ block: 'start' }), 60); }
   if (name === 'stations' && stationState && stationState.center) {
     setTimeout(() => { try { renderStations(); } catch (e) {} }, 80);
   }
@@ -4456,6 +4514,8 @@ document.querySelectorAll('[data-nav]').forEach((btn) =>
 $('homeAddBtn').addEventListener('click', () => showScreen('add'));
 if ($('openGarageBtn')) $('openGarageBtn').addEventListener('click', () => showScreen('garage'));
 $('homeStationsBtn').addEventListener('click', () => showScreen('stations'));
+if ($('headerStationsBtn')) $('headerStationsBtn').addEventListener('click', () => showScreen('stations'));
+if ($('headerSettingsBtn')) $('headerSettingsBtn').addEventListener('click', () => showScreen('settings'));
 $('bellBtn').addEventListener('click', () => {
   showScreen('reports');
   const panel = $('premiumSection');
@@ -4633,18 +4693,21 @@ function deleteVehicle(id) {
   const mine = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === id);
   const garageCount = (settings.garageRecords || []).filter((r) => r.vehicleId === id).length +
     (settings.garageDocuments || []).filter((d) => d.vehicleId === id).length;
+  const tripCount = (settings.trips || []).filter((t) => t.vehicleId === id).length;
   const target = settings.vehicles.find((x) => x.id !== id);
   if (!confirm('Delete ' + v.name + '?' +
       (mine.length ? ' Its ' + mine.length + ' charging session' + (mine.length === 1 ? '' : 's') +
         ' will move to ' + target.name + '.' : '') +
       (garageCount ? ' Its ' + garageCount + ' My Garage record/document item' +
-        (garageCount === 1 ? '' : 's') + ' will be deleted.' : ''))) {
+        (garageCount === 1 ? '' : 's') + ' will be deleted.' : '') +
+      (tripCount ? ' Its ' + tripCount + ' trip' + (tripCount === 1 ? '' : 's') + ' will be deleted.' : ''))) {
     msg.textContent = 'Delete cancelled. ' + v.name + ' is unchanged.';
     return;
   }
   sessions.forEach((s) => { if ((s.vehicleId || settings.selectedVehicleId) === id) s.vehicleId = target.id; });
   settings.garageRecords = (settings.garageRecords || []).filter((r) => r.vehicleId !== id);
   settings.garageDocuments = (settings.garageDocuments || []).filter((d) => d.vehicleId !== id);
+  settings.trips = (settings.trips || []).filter((t) => t.vehicleId !== id);
   const wasDefault = v.isDefault === true;
   settings.vehicles = settings.vehicles.filter((x) => x.id !== id);
   if (wasDefault && settings.vehicles.length) settings.vehicles[0].isDefault = true;
@@ -4944,3 +5007,312 @@ document.querySelectorAll('[data-location-chip]').forEach((btn) =>
 $('location').addEventListener('change', syncLocationChips);
 syncVehicleChips();
 syncLocationChips();
+
+// ---- Trips (v3.31): distance, battery used, estimated cost per km ----
+// Premium feature (test build: free to try). Viewing own trips is never
+// locked. Cost is ESTIMATED refill cost: battery energy used + charging
+// loss, at the home electricity rate. Rate/loss/battery size are snapshotted
+// on each trip so later Settings changes do not rewrite old trips.
+let editingTripId = null;
+let tripPurpose = '';
+function tripCalc(t) {
+  const v = getVehicle(t.vehicleId);
+  const batteryKwh = t.batteryKwhSnapshot || (v && v.batteryKwh) || settings.batteryKwh || 45;
+  const lossPct = t.chargingLossPct != null ? t.chargingLossPct
+    : Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10);
+  const rate = t.rateUsed != null ? t.rateUsed : Number(settings.homeTariff || 0);
+  const distanceKm = round2(t.endOdometerKm - t.startOdometerKm);
+  const batteryUsedPct = round2(t.startSoc - t.endSoc + (t.chargedDuringPct || 0));
+  const batteryUsedKwhExact = batteryUsedPct / 100 * batteryKwh;
+  const refillUnitsExact = batteryUsedKwhExact * (1 + lossPct / 100);
+  const batteryUsedKwh = round2(batteryUsedKwhExact);
+  const refillUnits = round2(refillUnitsExact);
+  const estCost = round2(refillUnitsExact * rate);
+  return { distanceKm: distanceKm, batteryUsedPct: batteryUsedPct,
+    batteryUsedKwh: batteryUsedKwh, refillUnits: refillUnits, estCost: estCost,
+    costPerKm: distanceKm > 0 ? round2(estCost / distanceKm) : null,
+    kmPerPercent: batteryUsedPct > 0 ? Math.round(distanceKm / batteryUsedPct * 10) / 10 : null,
+    shortTrip: distanceKm < 10 || batteryUsedPct < 3,
+    rate: rate, lossPct: lossPct, batteryKwh: batteryKwh };
+}
+function sortedTrips() {
+  return (settings.trips || []).slice().sort((a, b) =>
+    (b.date + '|' + (b.createdAt || 0)).localeCompare(a.date + '|' + (a.createdAt || 0)));
+}
+function tripMonthSummary(year, month) {
+  const key = monthKey(year, month);
+  const list = (settings.trips || []).filter((t) => t.date.slice(0, 7) === key);
+  let km = 0, pct = 0, cost = 0;
+  list.forEach((t) => { const c = tripCalc(t); km += c.distanceKm; pct += c.batteryUsedPct; cost += c.estCost; });
+  return { count: list.length, km: round2(km), pct: round2(pct), cost: round2(cost),
+    kmPerPercent: pct > 0 ? Math.round(km / pct * 10) / 10 : null,
+    costPerKm: km > 0 ? round2(cost / km) : null };
+}
+function tripSummaryHtml() {
+  const now = new Date();
+  const m = tripMonthSummary(now.getFullYear(), now.getMonth());
+  return '<div class="trip-summary-card"><strong>' + esc(monthName(now.getFullYear(), now.getMonth())) +
+    ' — ' + m.count + ' trip' + (m.count === 1 ? '' : 's') + '</strong>' +
+    '<div class="stats">' +
+    '<div><span>Distance</span><strong>' + fmtNum(m.km) + ' km</strong></div>' +
+    '<div><span>Battery used</span><strong>' + fmtNum(m.pct) + '%</strong></div>' +
+    '<div><span>Estimated cost</span><strong>' + fmtMoney(m.cost) + '</strong></div>' +
+    '<div><span>Avg km per 1%</span><strong>' + (m.kmPerPercent != null ? m.kmPerPercent + ' km' : '—') + '</strong></div>' +
+    '<div><span>Avg cost / km</span><strong>' + (m.costPerKm != null ? fmtMoney(m.costPerKm) + '/km' : '—') + '</strong></div>' +
+    '</div><p class="hint">Estimated refill cost including charging loss, at your home rate.</p></div>';
+}
+function tripCardHtml(t, sample) {
+  const c = tripCalc(t);
+  const v = getVehicle(t.vehicleId);
+  const route = (t.fromPlace || t.toPlace)
+    ? esc(t.fromPlace || '—') + ' → ' + esc(t.toPlace || '—') : 'Trip';
+  return '<div class="vehicle-item garage-item' + (sample ? ' trip-sample' : '') + '">' +
+    '<div class="vehicle-info"><strong>🛣️ ' + route + '</strong>' +
+    (sample ? ' <span class="badge">Sample</span>' : '') +
+    '<small>' + fmtDate(t.date) + (t.purpose ? ' · ' + esc(t.purpose) : '') +
+    (v ? ' · ' + esc(v.name) : '') + '</small>' +
+    '<small><strong>' + fmtNum(c.distanceKm) + ' km</strong> · ' + fmtNum(c.batteryUsedPct) +
+    '% battery used · ' + fmtNum(c.batteryUsedKwh) + ' kWh · refill est. ' +
+    fmtNum(c.refillUnits) + ' units · <strong>' + fmtMoney(c.estCost) + ' est.</strong></small>' +
+    '<small>' + (c.kmPerPercent != null ? c.kmPerPercent + ' km per 1%' : '') +
+    (c.costPerKm != null ? ' · ' + fmtMoney(c.costPerKm) + '/km' : '') +
+    (c.shortTrip ? ' · approx. — too short for accurate efficiency' : '') + '</small>' +
+    '<small>' + fmtNum(t.startSoc) + '% → ' + fmtNum(t.endSoc) + '%' +
+    (t.chargedDuringPct ? ' (+' + fmtNum(t.chargedDuringPct) + '% charged during trip)' : '') +
+    ' · ' + fmtNum(t.startOdometerKm) + ' → ' + fmtNum(t.endOdometerKm) + ' km · ₹' +
+    fmtNum(c.rate) + '/unit</small>' +
+    (t.notes ? '<small>' + esc(t.notes) + '</small>' : '') + '</div>' +
+    (sample ? '' : '<div class="vehicle-actions">' +
+      '<button type="button" class="secondary small" data-trip-edit="' + esc(t.id) + '">Edit</button>' +
+      '<button type="button" class="danger small" data-trip-delete="' + esc(t.id) + '">Delete</button></div>') +
+    '</div>';
+}
+function renderTrips() {
+  const listEl = $('tripList');
+  if (!listEl) return;
+  ensureVehicles(settings);
+  try { $('tripsGateNote').textContent = premiumGateNote('trips'); } catch (e) {}
+  $('tripsSummary').innerHTML = tripSummaryHtml();
+  const reportsEl = $('reportsTripSummary');
+  if (reportsEl) reportsEl.innerHTML = tripSummaryHtml();
+  const trips = sortedTrips();
+  if (!trips.length) {
+    const sampleVehicle = settings.vehicles.find(isChargeableVehicle) || settings.vehicles[0];
+    const sample = { id: 'sample', vehicleId: sampleVehicle ? sampleVehicle.id : '',
+      date: localDateStr(), fromPlace: 'Kanchipuram', toPlace: 'Chennai', purpose: 'Office',
+      startOdometerKm: 19598, endOdometerKm: 19677, startSoc: 97, endSoc: 80,
+      chargedDuringPct: 0, notes: 'Sample only — your real trips will show here.',
+      batteryKwhSnapshot: 45, rateUsed: Number(settings.homeTariff || 11.28),
+      chargingLossPct: Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10) };
+    listEl.innerHTML = '<p class="hint">No trips yet. Tap Add Trip after your drive. Sample trip:</p>' +
+      tripCardHtml(sample, true);
+    return;
+  }
+  listEl.innerHTML = trips.map((t) => tripCardHtml(t, false)).join('');
+  listEl.querySelectorAll('[data-trip-edit]').forEach((btn) =>
+    btn.addEventListener('click', () => openTripForm(btn.getAttribute('data-trip-edit'))));
+  listEl.querySelectorAll('[data-trip-delete]').forEach((btn) =>
+    btn.addEventListener('click', () => deleteTrip(btn.getAttribute('data-trip-delete'))));
+}
+function tripAutoFill(vehicleId) {
+  const lastTrip = sortedTrips().find((t) => t.vehicleId === vehicleId);
+  if (lastTrip) return { odo: lastTrip.endOdometerKm, soc: lastTrip.endSoc };
+  const lastSession = sessions.filter((s) =>
+      (s.vehicleId || settings.selectedVehicleId) === vehicleId && s.odometerKm != null)
+    .slice().sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime))[0];
+  if (lastSession) return { odo: lastSession.odometerKm,
+    soc: lastSession.endSoc != null ? lastSession.endSoc : lastSession.startSoc };
+  const v = getVehicle(vehicleId);
+  return { odo: v && v.odometerKm != null ? v.odometerKm : '', soc: '' };
+}
+function syncTripVehicleOptions(selectedId) {
+  ensureVehicles(settings);
+  const sel = $('tripVehicle');
+  sel.innerHTML = settings.vehicles.map((v) =>
+    '<option value="' + esc(v.id) + '">' + esc(v.name) + ' (' + esc(fuelLabel(v.fuel)) + ')</option>').join('');
+  const chargeable = settings.vehicles.filter(isChargeableVehicle);
+  sel.value = selectedId && getVehicle(selectedId) ? selectedId
+    : (chargeable.length ? chargeable[0].id : settings.vehicles[0].id);
+  syncTripPetrolNote();
+}
+function syncTripPetrolNote() {
+  const v = getVehicle($('tripVehicle').value);
+  $('tripPetrolNote').classList.toggle('hidden', isChargeableVehicle(v));
+}
+function syncTripPurposeChips() {
+  document.querySelectorAll('[data-trip-purpose]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-trip-purpose') === tripPurpose));
+}
+function updateTripPreview() {
+  const el = $('tripPreview');
+  if (!el) return;
+  const t = readTripForm(true);
+  if (!t) { el.textContent = 'Enter start and end odometer and battery % to see distance, battery used and estimated cost.'; return; }
+  const c = tripCalc(t);
+  el.textContent = 'Trip: ' + fmtNum(c.distanceKm) + ' km · ' + fmtNum(c.batteryUsedPct) +
+    '% battery used · ' + fmtNum(c.batteryUsedKwh) + ' kWh · refill est. ' +
+    fmtNum(c.refillUnits) + ' units · Estimated cost ' + fmtMoney(c.estCost) +
+    (c.kmPerPercent != null ? ' · ' + c.kmPerPercent + ' km per 1%' : '') +
+    (c.costPerKm != null ? ' · ' + fmtMoney(c.costPerKm) + '/km' : '') +
+    (c.shortTrip ? ' · approx. — too short for accurate efficiency' : '');
+}
+function readTripForm(previewOnly) {
+  const v = getVehicle($('tripVehicle').value);
+  const num = (id) => $(id).value === '' ? null : Number($(id).value);
+  const t = { vehicleId: $('tripVehicle').value, date: $('tripDate').value,
+    fromPlace: $('tripFrom').value.trim(), toPlace: $('tripTo').value.trim(),
+    purpose: tripPurpose, startOdometerKm: num('tripStartOdo'),
+    endOdometerKm: num('tripEndOdo'), startSoc: num('tripStartSoc'),
+    endSoc: num('tripEndSoc'), chargedDuringPct: num('tripCharged') || 0,
+    notes: $('tripNotes').value.trim(),
+    batteryKwhSnapshot: v && v.batteryKwh ? v.batteryKwh : settings.batteryKwh,
+    rateUsed: Number(settings.homeTariff || 0),
+    chargingLossPct: Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10) };
+  if (previewOnly) {
+    if ([t.startOdometerKm, t.endOdometerKm, t.startSoc, t.endSoc].some((x) => x == null || !isFinite(x))) return null;
+    if (t.endOdometerKm <= t.startOdometerKm) return null;
+    if (t.startSoc - t.endSoc + t.chargedDuringPct <= 0) return null;
+  }
+  return t;
+}
+function openTripForm(editId) {
+  if (!editId && !canUseFeature('trips')) {
+    $('tripsMessage').textContent = premiumGateNote('trips') +
+      ' Your saved trips stay visible here.';
+    return;
+  }
+  editingTripId = editId || null;
+  const t = editId ? (settings.trips || []).find((x) => String(x.id) === String(editId)) : null;
+  $('tripFormTitle').textContent = t ? 'Edit Trip' : 'Add Trip';
+  $('tripSaveBtn').textContent = t ? 'Save Changes' : 'Save Trip';
+  syncTripVehicleOptions(t ? t.vehicleId : null);
+  $('tripDate').value = t ? t.date : localDateStr();
+  $('tripFrom').value = t ? t.fromPlace : '';
+  $('tripTo').value = t ? t.toPlace : '';
+  tripPurpose = t ? (t.purpose || '') : '';
+  syncTripPurposeChips();
+  if (t) {
+    $('tripStartOdo').value = t.startOdometerKm;
+    $('tripStartSoc').value = t.startSoc;
+  } else {
+    const fill = tripAutoFill($('tripVehicle').value);
+    $('tripStartOdo').value = fill.odo;
+    $('tripStartSoc').value = fill.soc;
+  }
+  $('tripEndOdo').value = t ? t.endOdometerKm : '';
+  $('tripEndSoc').value = t ? t.endSoc : '';
+  $('tripCharged').value = t && t.chargedDuringPct ? t.chargedDuringPct : '';
+  $('tripNotes').value = t ? t.notes : '';
+  $('tripMessage').textContent = '';
+  $('tripForm').classList.remove('hidden');
+  updateTripPreview();
+  try { $('tripForm').scrollIntoView({ block: 'start' }); } catch (e) {}
+}
+function closeTripForm() {
+  editingTripId = null;
+  $('tripForm').classList.add('hidden');
+  $('tripMessage').textContent = '';
+}
+function deleteTrip(id) {
+  const t = (settings.trips || []).find((x) => String(x.id) === String(id));
+  if (!t) return;
+  if (!confirm('Delete this trip on ' + fmtDate(t.date) + '?')) return;
+  settings.trips = settings.trips.filter((x) => String(x.id) !== String(id));
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync(); renderAll();
+  $('tripsMessage').textContent = ok ? 'Trip deleted.' : SAVE_FAIL_MSG;
+}
+function buildTripsCsv() {
+  const header = ['Date','Vehicle','From','To','Purpose','Start Odometer (km)','End Odometer (km)',
+    'Distance (km)','Start Battery %','End Battery %','Charged During Trip %','Battery Used %',
+    'Battery Used (kWh)','Refill Units Est.','Rate (INR/unit)','Estimated Cost (INR)',
+    'Cost per Km (INR)','Km per 1%','Notes','Trip ID','Updated At'];
+  const lines = [header.map(csvCell).join(',')];
+  sortedTrips().slice().reverse().forEach((t) => {
+    const c = tripCalc(t); const v = getVehicle(t.vehicleId);
+    lines.push([t.date, v ? v.name : '', t.fromPlace, t.toPlace, t.purpose,
+      t.startOdometerKm, t.endOdometerKm, c.distanceKm, t.startSoc, t.endSoc,
+      t.chargedDuringPct || 0, c.batteryUsedPct, c.batteryUsedKwh, c.refillUnits,
+      c.rate, c.estCost, c.costPerKm, c.kmPerPercent, t.notes, t.id,
+      t.updatedAt ? new Date(t.updatedAt).toISOString() : ''].map(csvCell).join(','));
+  });
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+if ($('addTripBtn')) $('addTripBtn').addEventListener('click', () => openTripForm(null));
+if ($('tripCancelBtn')) $('tripCancelBtn').addEventListener('click', closeTripForm);
+if ($('tripVehicle')) $('tripVehicle').addEventListener('change', () => {
+  syncTripPetrolNote();
+  if (!editingTripId) {
+    const fill = tripAutoFill($('tripVehicle').value);
+    $('tripStartOdo').value = fill.odo;
+    $('tripStartSoc').value = fill.soc;
+  }
+  updateTripPreview();
+});
+document.querySelectorAll('[data-trip-purpose]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    const p = btn.getAttribute('data-trip-purpose');
+    tripPurpose = tripPurpose === p ? '' : p;
+    syncTripPurposeChips();
+  }));
+['tripStartOdo','tripStartSoc','tripEndOdo','tripEndSoc','tripCharged'].forEach((id) => {
+  if ($(id)) $(id).addEventListener('input', updateTripPreview);
+});
+if ($('tripForm')) $('tripForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const msg = $('tripMessage');
+  const v = getVehicle($('tripVehicle').value);
+  if (!isChargeableVehicle(v)) {
+    msg.textContent = 'Trips for petrol / diesel / CNG vehicles are coming later. Please choose an electric or hybrid vehicle.';
+    return;
+  }
+  const t = readTripForm(false);
+  if (!isValidDateStr(t.date)) { msg.textContent = 'Please choose the trip date.'; return; }
+  if (t.date > localDateStr()) { msg.textContent = 'Trip date cannot be in the future.'; return; }
+  if ([t.startOdometerKm, t.endOdometerKm, t.startSoc, t.endSoc].some((x) => x == null || !isFinite(x))) {
+    msg.textContent = 'Please enter start and end odometer and battery %.'; return;
+  }
+  if (t.endOdometerKm <= t.startOdometerKm) {
+    msg.textContent = 'End odometer must be more than start odometer.'; return;
+  }
+  if (t.startSoc < 0 || t.startSoc > 100 || t.endSoc < 0 || t.endSoc > 100) {
+    msg.textContent = 'Battery % must be between 0 and 100.'; return;
+  }
+  if (t.chargedDuringPct < 0 || t.chargedDuringPct > 200) {
+    msg.textContent = 'Charged during trip % must be 0 or more.'; return;
+  }
+  if (t.startSoc - t.endSoc + t.chargedDuringPct <= 0) {
+    msg.textContent = 'Battery used is zero or negative. Check start %, end %, and charged during trip %.';
+    return;
+  }
+  const existing = editingTripId
+    ? (settings.trips || []).find((x) => String(x.id) === String(editingTripId)) : null;
+  const rec = sanitizeTripRecord(Object.assign({}, t, {
+    id: existing ? existing.id : 'trip-' + Date.now(),
+    createdAt: existing ? existing.createdAt : Date.now(),
+    updatedAt: Date.now() }));
+  if (!rec) { msg.textContent = 'Please check the trip values and try again.'; return; }
+  if (existing) settings.trips = settings.trips.map((x) => String(x.id) === String(rec.id) ? rec : x);
+  else settings.trips.push(rec);
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+  closeTripForm(); renderAll();
+  const c = tripCalc(rec);
+  $('tripsMessage').textContent = ok
+    ? 'Trip saved: ' + fmtNum(c.distanceKm) + ' km · ' + fmtNum(c.batteryUsedPct) +
+      '% battery used · Estimated cost ' + fmtMoney(c.estCost) +
+      (c.costPerKm != null ? ' · ' + fmtMoney(c.costPerKm) + '/km' : '') + '.'
+    : SAVE_FAIL_MSG;
+});
+if ($('exportTripsBtn')) $('exportTripsBtn').addEventListener('click', async () => {
+  const msg = $('tripsMessage');
+  if (!(settings.trips || []).length) { msg.textContent = 'No trips yet — add a trip first, then export.'; return; }
+  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+  const filename = 'EV-Charging-Log-Trips-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.csv';
+  try {
+    const how = await shareTextFile(filename, buildTripsCsv(), 'text/csv', 'EV Charging Log trips export');
+    msg.textContent = how === 'cancelled' ? 'Export cancelled — nothing was shared.'
+      : filename + (how === 'shared' ? ' ready to save from the share list.' : ' downloaded.');
+  } catch (err) {
+    msg.textContent = 'Export did not work on this phone. Please try again.';
+  }
+});
+try { renderTrips(); } catch (e) {}
