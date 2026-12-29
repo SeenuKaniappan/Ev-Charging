@@ -279,3 +279,27 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .trip-summary-card .stats{margin-top:8px}
 #tripForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
 #exportTripsBtn{margin-top:12px}
+
+/* v3.35 Trip card (Seenu-approved wireframe) */
+.trip-card{background:linear-gradient(160deg,#0b3442,#07202a);border:1px solid #175263;
+  border-radius:24px;padding:16px;margin:12px 0;min-width:0}
+.trip-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.trip-card-title{min-width:0}
+.trip-card-title strong{display:block;font-size:20px;font-weight:900;line-height:1.2;overflow-wrap:anywhere}
+.trip-card-title small{display:block;color:var(--muted);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.trip-purpose-badge{flex:0 0 auto;background:linear-gradient(90deg,var(--gold),var(--gold2));color:#231a00;
+  font-weight:900;font-size:12px;padding:6px 10px;border-radius:999px;white-space:nowrap}
+.trip-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:16px;text-align:center}
+.trip-stat-grid>div{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:12px 6px;min-width:0}
+.trip-stat-grid span{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#8fc9b8;font-weight:700}
+.trip-stat-grid strong{display:block;font-size:21px;font-weight:900;margin-top:4px;overflow-wrap:anywhere}
+.trip-detail-box{margin-top:14px;background:rgba(255,255,255,.05);border-radius:16px;padding:12px;
+  font-size:13px;line-height:1.9;color:var(--muted);overflow-wrap:anywhere}
+.trip-detail-box strong{color:var(--text)}
+.trip-odo-row{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:13px;color:var(--muted)}
+.trip-odo-row span:first-child,.trip-odo-row span:last-child{flex:1;text-align:center;background:var(--card2);
+  border:1px solid var(--line);border-radius:12px;padding:9px 4px;min-width:0}
+.trip-odo-arrow{flex:0 0 auto}
+.trip-card-actions{display:flex;gap:10px;margin-top:16px}
+.trip-card-actions button{flex:1;padding:12px;border-radius:14px;font-weight:900;min-height:48px}
+@media (max-width:380px){.trip-stat-grid strong{font-size:18px}.trip-card-title strong{font-size:18px}}

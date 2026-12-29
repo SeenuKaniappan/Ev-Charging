@@ -3155,7 +3155,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.34';
+const APP_VERSION = '3.35';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5163,29 +5163,41 @@ function tripSummaryHtml() {
     '<div><span>Avg cost / km</span><strong>' + (m.costPerKm != null ? fmtMoney(m.costPerKm) + '/km' : '—') + '</strong></div>' +
     '</div><p class="hint">Estimated refill cost including charging loss, at your home rate.</p></div>';
 }
+// Trip card (v3.35): Seenu-approved wireframe — header + purpose badge,
+// 3 stat boxes, grouped details, odometer pills, equal Edit/Delete.
 function tripCardHtml(t) {
   const c = tripCalc(t);
   const v = getVehicle(t.vehicleId);
   const route = (t.fromPlace || t.toPlace)
     ? esc(t.fromPlace || '—') + ' → ' + esc(t.toPlace || '—') : 'Trip';
-  return '<div class="vehicle-item garage-item">' +
-    '<div class="vehicle-info"><strong>🛣️ ' + route + '</strong>' +
-    '<small>' + fmtDate(t.date) + (t.purpose ? ' · ' + esc(t.purpose) : '') +
-    (v ? ' · ' + esc(v.name) : '') + '</small>' +
-    '<small><strong>' + fmtNum(c.distanceKm) + ' km</strong> · ' + fmtNum(c.batteryUsedPct) +
-    '% battery used · ' + fmtNum(c.batteryUsedKwh) + ' kWh · refill est. ' +
-    fmtNum(c.refillUnits) + ' units · <strong>' + fmtMoney(c.estCost) + ' est.</strong></small>' +
-    '<small>' + (c.kmPerPercent != null ? c.kmPerPercent + ' km per 1%' : '') +
-    (c.costPerKm != null ? ' · ' + fmtMoney(c.costPerKm) + '/km' : '') +
-    (c.shortTrip ? ' · approx. — too short for accurate efficiency' : '') + '</small>' +
-    '<small>' + fmtNum(t.startSoc) + '% → ' + fmtNum(t.endSoc) + '%' +
-    (t.chargedDuringPct ? ' (+' + fmtNum(t.chargedDuringPct) + '% charged during trip)' : '') +
-    ' · ' + fmtNum(t.startOdometerKm) + ' → ' + fmtNum(t.endOdometerKm) + ' km · ₹' +
-    fmtNum(c.rate) + '/unit</small>' +
-    (t.notes ? '<small>' + esc(t.notes) + '</small>' : '') + '</div>' +
-    '<div class="vehicle-actions">' +
-      '<button type="button" class="secondary small" data-trip-edit="' + esc(t.id) + '">Edit</button>' +
-      '<button type="button" class="danger small" data-trip-delete="' + esc(t.id) + '">Delete</button></div>' +
+  const odo = (n) => Number(n).toLocaleString('en-IN');
+  return '<div class="trip-card">' +
+    '<div class="trip-card-head"><div class="trip-card-title">' +
+      '<strong>🛣️ ' + route + '</strong>' +
+      '<small>' + fmtDate(t.date) + (t.purpose ? ' · ' + esc(t.purpose) : '') + '</small>' +
+      (v ? '<small>' + esc(v.name) + '</small>' : '') + '</div>' +
+      (t.purpose ? '<span class="trip-purpose-badge">' + esc(t.purpose) + '</span>' : '') +
+    '</div>' +
+    '<div class="trip-stat-grid">' +
+      '<div><span>Distance</span><strong>' + fmtNum(c.distanceKm) + ' km</strong></div>' +
+      '<div><span>Battery</span><strong>' + fmtNum(c.batteryUsedPct) + '%</strong></div>' +
+      '<div><span>Cost est.</span><strong>' + fmtMoney(c.estCost) + '</strong></div>' +
+    '</div>' +
+    '<div class="trip-detail-box">' +
+      '<div>⚡ <strong>' + (c.kmPerPercent != null ? c.kmPerPercent + ' km per 1%' : '— km per 1%') +
+      '</strong>' + (c.costPerKm != null ? ' · <strong>' + fmtMoney(c.costPerKm) + '/km</strong>' : '') +
+      (c.shortTrip ? ' · approx. — too short for accurate efficiency' : '') + '</div>' +
+      '<div>🔋 ' + fmtNum(t.startSoc) + '% → ' + fmtNum(t.endSoc) + '%' +
+      (t.chargedDuringPct ? ' (+' + fmtNum(t.chargedDuringPct) + '% charged during trip)' : '') +
+      ' · ' + fmtNum(c.batteryUsedKwh) + ' kWh used</div>' +
+      '<div>🔌 Refill est. ' + fmtNum(c.refillUnits) + ' units · ₹' + fmtNum(c.rate) + '/unit</div>' +
+      (t.notes ? '<div class="trip-notes">📝 ' + esc(t.notes) + '</div>' : '') +
+    '</div>' +
+    '<div class="trip-odo-row"><span>' + odo(t.startOdometerKm) + ' km</span>' +
+      '<span class="trip-odo-arrow">→</span><span>' + odo(t.endOdometerKm) + ' km</span></div>' +
+    '<div class="trip-card-actions">' +
+      '<button type="button" class="secondary" data-trip-edit="' + esc(t.id) + '">✏️ Edit</button>' +
+      '<button type="button" class="danger" data-trip-delete="' + esc(t.id) + '">🗑 Delete</button></div>' +
     '</div>';
 }
 function renderTrips() {
