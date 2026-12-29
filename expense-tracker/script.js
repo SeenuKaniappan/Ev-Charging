@@ -1,5 +1,5 @@
 'use strict';
-var APP_VERSION = '1.0';
+var APP_VERSION = '1.1';
 var STORAGE_KEY = 'seenu-expense-tracker-v1';
 
 var CATEGORIES = [
@@ -51,7 +51,8 @@ function loadEntries() {
 }
 function saveEntries(entries) {
   memoryFallback = entries;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); } catch (e) { /* phone storage unavailable */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); return true; }
+  catch (e) { return false; }
 }
 
 var entries = loadEntries();
@@ -114,7 +115,9 @@ function entryHtml(e, withActions) {
   return '<div class="entry"><div class="entry-main">' +
     '<div class="entry-desc">' + esc(e.description) + '</div>' +
     '<div class="entry-meta">' + prettyDate(e.date) + ' · ' + esc(e.category) + ' · ' + esc(e.payment || '') + '</div>' +
-    breakdown + actions +
+    breakdown +
+    (e.receiptThumb ? '<img class="entry-thumb" src="' + e.receiptThumb + '" alt="Receipt photo">' : '') +
+    actions +
     '</div><div class="entry-amt">' + inr(e.amount) + '<div>' + badges + '</div></div></div>';
 }
 
@@ -200,6 +203,11 @@ function showScreen(name) {
 
 function resetExpenseForm() {
   editingId = null;
+  pendingReceiptThumb = null;
+  var prev = document.getElementById('receiptPreview');
+  if (prev) { prev.classList.add('hidden'); prev.removeAttribute('src'); }
+  var amt = document.getElementById('expAmount');
+  if (amt) amt.classList.remove('highlight');
   $('expenseForm').reset();
   $('expDate').value = todayStr();
   $('expenseFormTitle').textContent = 'Add Expense';
@@ -224,7 +232,11 @@ function upsert(entry) {
     entry.id = 'e' + Date.now() + Math.floor(Math.random() * 1000);
     entries.push(entry);
   }
-  saveEntries(entries);
+  if (!saveEntries(entries) && entry.receiptThumb) {
+    delete entry.receiptThumb;
+    saveEntries(entries);
+    toast('Saved without receipt photo — phone storage full');
+  }
   renderAll();
 }
 
@@ -306,10 +318,12 @@ function init() {
     ev.preventDefault();
     var amount = Number($('expAmount').value);
     if (!(amount > 0)) { toast('Enter amount'); return; }
+    var existing = editingId ? entries.find(function (e) { return e.id === editingId; }) : null;
     upsert({
       type: 'expense', date: $('expDate').value, category: $('expCategory').value,
       description: $('expDesc').value.trim(), amount: amount,
-      payment: $('expPayment').value, paid: $('expPaid').value === 'yes'
+      payment: $('expPayment').value, paid: $('expPaid').value === 'yes',
+      receiptThumb: pendingReceiptThumb || (existing && existing.receiptThumb) || undefined
     });
     resetExpenseForm();
     toast('Expense saved');
@@ -392,6 +406,7 @@ function init() {
   $('reportMonth').addEventListener('change', renderReport);
   $('exportBtn').addEventListener('click', exportCsv);
 
+  initAutoFill();
   renderAll();
 
   if ('serviceWorker' in navigator) {
@@ -401,11 +416,300 @@ function init() {
 
 document.addEventListener('DOMContentLoaded', init);
 
+
+/* ---------- Voice + photo auto-fill (v1.1) ---------- */
+var pendingReceiptThumb = null;
+var recognition = null;
+
+var CATEGORY_KEYWORDS = [
+  ['Transport & EV', ['petrol','diesel','fuel','ev charging','charging','toll','parking','cab','taxi','auto fare','bus fare','train ticket']],
+  ['Groceries & Purchases', ['grocery','groceries','vegetable','vegetables','fruits','milk','rice','provisions','supermarket','kirana']],
+  ['Medical', ['medical','medicine','pharmacy','hospital','doctor','clinic','tablet','ointment','lab test']],
+  ['Bills & Utilities', ['bill','electricity','eb bill','water bill','broadband','wifi','mobile recharge','recharge','maintenance','gas cylinder','rent','insurance premium','premium']],
+  ['Food & Dining', ['food','restaurant','hotel food','biryani','breakfast','lunch','dinner','coffee','tea','snacks','swiggy','zomato','bakery']],
+  ['Family & Kids', ['pampers','diaper','school','kids','baby','toys','tuition']],
+  ['Shopping', ['shopping','purchase','clothes','dress','shirt','shoes','amazon','flipkart','pothys']],
+  ['Subscriptions', ['subscription','netflix','spotify','youtube premium','prime']],
+  ['Travel', ['travel','flight','hotel stay','trip','tour']]
+];
+function guessCategory(text) {
+  var t = ' ' + String(text || '').toLowerCase() + ' ';
+  for (var i = 0; i < CATEGORY_KEYWORDS.length; i++) {
+    var words = CATEGORY_KEYWORDS[i][1];
+    for (var j = 0; j < words.length; j++) {
+      if (t.indexOf(words[j]) >= 0) return CATEGORY_KEYWORDS[i][0];
+    }
+  }
+  return null;
+}
+function kolkataToday(offsetDays) {
+  var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  var y, m, d;
+  parts.forEach(function (p) { if (p.type === 'year') y = +p.value; if (p.type === 'month') m = +p.value; if (p.type === 'day') d = +p.value; });
+  var dt = new Date(Date.UTC(y, m - 1, d + (offsetDays || 0)));
+  return dt.toISOString().slice(0, 10);
+}
+var NUM_WORDS = { zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90 };
+function spokenNumber(text) {
+  var tokens = String(text).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean);
+  var best = null, current = 0, seen = false;
+  for (var i = 0; i < tokens.length; i++) {
+    var w = tokens[i];
+    if (w in NUM_WORDS) { current += NUM_WORDS[w]; seen = true; }
+    else if (w === 'hundred') { current = (current || 1) * 100; seen = true; }
+    else if (w === 'thousand') { current = (current || 1) * 1000; seen = true; }
+    else if (w === 'lakh') { current = (current || 1) * 100000; seen = true; }
+    else if (w === 'and' && seen) { /* continue */ }
+    else { if (seen && current > 0 && (best === null)) best = current; current = 0; seen = false; }
+  }
+  if (seen && current > 0 && best === null) best = current;
+  return best;
+}
+function parseAmountFromText(text) {
+  var t = String(text || '');
+  var m = t.match(/(?:₹|rs\.?|rupees?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i) ||
+          t.match(/([\d,]+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|rupees?|inr)\b/i);
+  if (m) return Number(m[1].replace(/,/g, ''));
+  var nums = t.match(/\d[\d,]*(?:\.\d{1,2})?/g);
+  if (nums && nums.length) {
+    /* ignore date-like fragments handled by caller; first plausible number */
+    for (var i = 0; i < nums.length; i++) {
+      var v = Number(nums[i].replace(/,/g, ''));
+      if (v > 0 && v < 10000000) return v;
+    }
+  }
+  return spokenNumber(t);
+}
+function parseVoiceText(text) {
+  var raw = String(text || '').trim();
+  var lower = raw.toLowerCase();
+  var date = kolkataToday(0);
+  if (/\byesterday\b/.test(lower)) date = kolkataToday(-1);
+  else if (/\btomorrow\b/.test(lower)) date = kolkataToday(1);
+  var dm = lower.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b/);
+  if (dm) {
+    var yr = dm[3].length === 2 ? 2000 + Number(dm[3]) : Number(dm[3]);
+    date = yr + '-' + String(dm[2]).padStart(2, '0') + '-' + String(dm[1]).padStart(2, '0');
+  }
+  var amount = parseAmountFromText(dm ? raw.replace(dm[0], ' ') : raw);
+  var desc = raw
+    .replace(/(?:₹|rs\.?|rupees?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s*(?:₹|rs\.?|rupees?|inr)?/i, ' ')
+    .replace(/\b(add|expense|purchase|today|yesterday|tomorrow|paid|for|rupees?)\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+  if (desc) desc = desc.charAt(0).toUpperCase() + desc.slice(1);
+  return { amount: amount, category: guessCategory(raw), date: date, description: desc };
+}
+function amountsInLine(line) {
+  var out = [], re = /(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)/gi, m;
+  while ((m = re.exec(line)) !== null) {
+    var v = Number(m[1].replace(/,/g, ''));
+    if (v > 0 && v < 10000000) out.push(v);
+  }
+  return out;
+}
+function parseReceiptText(text) {
+  var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+  var total = null;
+  var totalRe = /(grand\s*total|total\s*(amount|payable|due)?|amount\s*(payable|due|paid)|net\s*(amount|payable|total)|balance\s*due)/i;
+  lines.forEach(function (line) {
+    if (totalRe.test(line) && !/sub\s*total/i.test(line)) {
+      var vals = amountsInLine(line);
+      if (vals.length) total = Math.max.apply(null, vals);
+    }
+  });
+  if (total === null) {
+    var all = [];
+    lines.forEach(function (line) {
+      if (/phone|mobile|gst|gstin|bill\s*no|invoice\s*no|date|time/i.test(line)) return;
+      amountsInLine(line).forEach(function (v) { if (v >= 10) all.push(v); });
+    });
+    if (all.length) total = Math.max.apply(null, all);
+  }
+  var date = null;
+  var full = lines.join(' ');
+  var dm = full.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+  if (dm) {
+    var yr = dm[3].length === 2 ? 2000 + Number(dm[3]) : Number(dm[3]);
+    if (Number(dm[2]) >= 1 && Number(dm[2]) <= 12 && Number(dm[1]) >= 1 && Number(dm[1]) <= 31)
+      date = yr + '-' + String(dm[2]).padStart(2, '0') + '-' + String(dm[1]).padStart(2, '0');
+  }
+  if (!date) {
+    var months = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 };
+    var mm = full.match(/\b(\d{1,2})[\s\-](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-](\d{2,4})\b/i);
+    if (mm) {
+      var y2 = mm[3].length === 2 ? 2000 + Number(mm[3]) : Number(mm[3]);
+      date = y2 + '-' + String(months[mm[2].toLowerCase()]).padStart(2, '0') + '-' + String(mm[1]).padStart(2, '0');
+    }
+  }
+  var shop = '';
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i];
+    if (l.length < 3) continue;
+    if (/total|amount|gst|phone|mobile|date|time|bill|invoice|cash|card|upi|thank|welcome/i.test(l)) continue;
+    if (/^[\d\s\W]+$/.test(l)) continue;
+    shop = l.replace(/\s+/g, ' ').slice(0, 60);
+    break;
+  }
+  var items = lines.filter(function (l) {
+    return l !== shop && /[a-z]/i.test(l) && !totalRe.test(l) &&
+      !/gst|phone|mobile|date|time|thank|welcome|cash|upi|card/i.test(l);
+  }).slice(0, 3).join(', ');
+  var desc = shop || 'Receipt expense';
+  if (items && items.toLowerCase().indexOf(shop.toLowerCase()) < 0) desc += ' — ' + items;
+  return { amount: total, date: date, shop: shop, category: guessCategory(full),
+           description: desc.slice(0, 140) };
+}
+function fillExpenseForm(parsed, sourceLabel) {
+  if (parsed.amount) {
+    $('expAmount').value = parsed.amount;
+    $('expAmount').classList.add('highlight');
+    setTimeout(function () { $('expAmount').classList.remove('highlight'); }, 4000);
+  }
+  if (parsed.category) $('expCategory').value = parsed.category;
+  if (parsed.date) $('expDate').value = parsed.date;
+  if (parsed.description) $('expDesc').value = parsed.description;
+  toast(sourceLabel + ' filled — check amount, then Save');
+  $('expAmount').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function applyVoiceText() {
+  var text = $('voiceText').value.trim();
+  if (!text) { $('voiceStatus').textContent = 'Type something first, e.g. “500 petrol today”.'; return; }
+  var parsed = parseVoiceText(text);
+  if (!parsed.amount) { $('voiceStatus').textContent = 'Amount not found. Add amount like “500 petrol today”, then tap Fill again.'; return; }
+  $('voiceStatus').textContent = 'Heard: “' + text + '” — form filled below. Check and Save.';
+  fillExpenseForm(parsed, 'Voice');
+}
+function startVoice() {
+  showScreen('add');
+  $('voicePanel').classList.remove('hidden');
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    $('voiceStatus').textContent = 'Voice typing is not supported in this browser (common on iPhone Safari). Type below instead, e.g. “500 petrol today”, then tap Fill form from text.';
+    $('voiceText').focus();
+    return;
+  }
+  try {
+    if (recognition) recognition.abort();
+    recognition = new SR();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    $('voiceStatus').textContent = '🎤 Listening… say amount and expense, e.g. “500 petrol today”.';
+    recognition.onresult = function (ev) {
+      var transcript = '', finalText = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        transcript += ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+      }
+      $('voiceText').value = transcript;
+      if (finalText) applyVoiceText();
+    };
+    recognition.onerror = function (ev) {
+      $('voiceStatus').textContent = 'Mic problem (' + (ev.error || 'unknown') + '). Allow microphone, or type below and tap Fill form from text.';
+    };
+    recognition.onend = function () {
+      if ($('voiceStatus').textContent.indexOf('Listening') >= 0)
+        $('voiceStatus').textContent = 'Stopped listening. Tap Speak again, or type below.';
+    };
+    recognition.start();
+  } catch (e) {
+    $('voiceStatus').textContent = 'Voice could not start. Type below and tap Fill form from text.';
+  }
+}
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  return new Promise(function (resolve, reject) {
+    var s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('OCR load failed')); };
+    s.onerror = function () { reject(new Error('OCR could not download — check internet once, then Scan again')); };
+    document.head.appendChild(s);
+  });
+}
+function makeThumbnail(file) {
+  return new Promise(function (resolve) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var scale = Math.min(1, 800 / Math.max(img.width, img.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', 0.7));
+      } catch (e) { URL.revokeObjectURL(url); resolve(null); }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+function handleReceiptFile(file) {
+  if (!file) return;
+  showScreen('add');
+  $('scanPanel').classList.remove('hidden');
+  $('scanAgainBtn').classList.remove('hidden');
+  var previewUrl = URL.createObjectURL(file);
+  var preview = $('receiptPreview');
+  preview.src = previewUrl;
+  preview.classList.remove('hidden');
+  $('scanStatus').textContent = 'Reading receipt on this phone… first time may take a little longer.';
+  $('scanProgressWrap').classList.remove('hidden');
+  $('scanProgress').style.width = '5%';
+  makeThumbnail(file).then(function (thumb) { pendingReceiptThumb = thumb; });
+  loadTesseract().then(function (Tesseract) {
+    return Tesseract.recognize(file, 'eng', {
+      logger: function (m) {
+        if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
+          $('scanProgress').style.width = Math.round(m.progress * 100) + '%';
+          $('scanStatus').textContent = 'Reading receipt… ' + Math.round(m.progress * 100) + '%';
+        }
+      }
+    });
+  }).then(function (result) {
+    $('scanProgress').style.width = '100%';
+    var text = result && result.data ? result.data.text : '';
+    if (!text || !text.trim()) throw new Error('No text found in photo');
+    var parsed = parseReceiptText(text);
+    if (!parsed.amount) {
+      $('scanStatus').textContent = 'Photo read, but total amount not found. Type amount manually — photo preview is kept. Or Scan again with a clearer, straight photo.';
+      if (parsed.description) $('expDesc').value = parsed.description;
+      if (parsed.date) $('expDate').value = parsed.date;
+      if (parsed.category) $('expCategory').value = parsed.category;
+      return;
+    }
+    $('scanStatus').textContent = 'Receipt read. Amount highlighted — please verify it matches the bill, then Save.';
+    fillExpenseForm(parsed, 'Receipt');
+  }).catch(function (err) {
+    $('scanStatus').textContent = 'Could not read this photo (' + (err.message || err) + '). Photo preview kept — fill form manually, or Scan again with a clearer photo.';
+  });
+}
+function initAutoFill() {
+  $('speakBtn').addEventListener('click', startVoice);
+  $('speakAgainBtn').addEventListener('click', startVoice);
+  $('homeSpeakBtn').addEventListener('click', startVoice);
+  $('voiceParseBtn').addEventListener('click', applyVoiceText);
+  function openScan() {
+    showScreen('add');
+    $('scanPanel').classList.remove('hidden');
+    $('scanStatus').textContent = 'Take a clear, straight photo of the full bill, or choose a saved photo.';
+  }
+  $('scanBtn').addEventListener('click', openScan);
+  $('homeScanBtn').addEventListener('click', openScan);
+  $('scanAgainBtn').addEventListener('click', openScan);
+  $('takePhotoBtn').addEventListener('click', function () { $('receiptCamera').click(); });
+  $('choosePhotoBtn').addEventListener('click', function () { $('receiptFile').click(); });
+  $('receiptCamera').addEventListener('change', function () { handleReceiptFile(this.files[0]); this.value = ''; });
+  $('receiptFile').addEventListener('change', function () { handleReceiptFile(this.files[0]); this.value = ''; });
+}
+
 /* Exposed for headless tests */
 window.__expenseTracker = {
   version: APP_VERSION,
   getEntries: function () { return entries; },
   setEntries: function (list) { entries = list; saveEntries(entries); renderAll(); },
   paidInMonth: paidInMonth, dueEntries: dueEntries, sum: sum,
-  buildCsv: buildCsv, inr: inr, seedData: seedData
+  buildCsv: buildCsv, inr: inr, seedData: seedData,
+  parseVoiceText: parseVoiceText, parseReceiptText: parseReceiptText, guessCategory: guessCategory
 };
