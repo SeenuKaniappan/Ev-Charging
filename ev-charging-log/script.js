@@ -653,17 +653,40 @@ function calculate(startSoc, endSoc, location, tariffUsed, unitsOverride, totalC
   return { increase, batteryAddedKwh, consumedKwh, consumedEstimated, lossPct,
     batteryKwh: capacity, units: consumedKwh, cost, costPerPercent, tariff, pricePerKwh };
 }
-// ---- v3.40 charging time estimate (manual hr/min or auto from kWh) ----
-// Manual estimated hr/min always wins. Blank = auto:
-// hours = ((target-start)/100 * battery kWh) / (charger kW * (1-loss%)).
-function autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct) {
+// ---- v3.41 charging time estimate (manual hr/min or auto from kWh) ----
+// Manual estimated hr/min always wins. Blank = auto estimate.
+// AC (car-dashboard style, Seenu's Nexon 45 kWh at home 3.3 kW:
+// 63% -> 100% in 7 hr 30 min, so effective power 16.65/7.5 = 2.22 kW
+// = 0.673 x charger kW):
+//   hours = ((target-start)/100 * battery kWh) / (charger kW * 0.673)
+// This scales with battery size and charger power for every vehicle.
+// DC keeps the existing Settings charging-loss logic:
+//   hours = ((target-start)/100 * battery kWh) / (charger kW * (1-loss%))
+const AC_DASHBOARD_ESTIMATE_FACTOR = 0.673;
+function isAcChargingEstimate(location, chargeType) {
+  if (chargeType === 'DC') return false;
+  if (chargeType === 'AC') return true;
+  // Not sure: home charging is normally AC; outside is often DC
+  // (same assumption as lossPctFor).
+  return location !== 'outside';
+}
+function autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct, chargeType, location) {
   const start = Number(startSoc), target = Number(targetSoc);
   const kwh = Number(batteryKwh), kw = Number(chargerKw), loss = Number(lossPct);
   if (!isFinite(start) || !isFinite(target) || target <= start) return null;
   if (!isFinite(kwh) || kwh <= 0 || !isFinite(kw) || kw <= 0) return null;
-  if (!isFinite(loss) || loss < 0 || loss >= 100) return null;
-  const mins = (((target - start) / 100) * kwh) / (kw * (1 - loss / 100)) * 60;
-  return isFinite(mins) && mins > 0 ? mins : null;
+  let effectiveKw;
+  if (isAcChargingEstimate(location, chargeType)) {
+    effectiveKw = kw * AC_DASHBOARD_ESTIMATE_FACTOR;
+  } else {
+    if (!isFinite(loss) || loss < 0 || loss >= 100) return null;
+    effectiveKw = kw * (1 - loss / 100);
+  }
+  if (!(effectiveKw > 0)) return null;
+  const mins = (((target - start) / 100) * kwh) / effectiveKw * 60;
+  // Round to whole minutes so the dashboard case finishes at 9:42 PM,
+  // not 9:41 PM (449.8 min -> 450 min = 7 hr 30 min).
+  return isFinite(mins) && mins > 0 ? Math.max(1, Math.round(mins)) : null;
 }
 function fmtEstimateDuration(totalMin) {
   const mins = Math.max(0, Math.round(Number(totalMin) || 0));
@@ -701,7 +724,7 @@ function sessionEstimateAt(session, nowMs) {
     lossPct = session.chargingLossPct != null && isFinite(Number(session.chargingLossPct))
       ? Number(session.chargingLossPct)
       : lossPctFor(session.location, session.chargeType, null);
-    durationMin = autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct);
+    durationMin = autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct, session.chargeType, session.location);
     auto = durationMin != null;
   }
   if (durationMin == null || !(durationMin > 0)) return null;
@@ -714,7 +737,8 @@ function sessionEstimateAt(session, nowMs) {
     startMs: startMs, finishMs: finishMs,
     remainingMin: Math.max(0, (finishMs - now) / 60000),
     active: now >= startMs && now < finishMs, auto: auto,
-    batteryKwh: batteryKwh, chargerKw: chargerKw, lossPct: lossPct };
+    batteryKwh: batteryKwh, chargerKw: chargerKw, lossPct: lossPct,
+    estimateBasis: auto ? (isAcChargingEstimate(session.location, session.chargeType) ? 'ac-dashboard' : 'dc-loss') : 'manual' };
 }
 function activeChargingEstimate(nowMs) {
   const vehicle = lowBatteryVehicle();
@@ -1000,10 +1024,13 @@ function updateEstimateHint(v) {
   const kwh = vehicle && Number(vehicle.batteryKwh) > 0 ? Number(vehicle.batteryKwh) : Number(settings.batteryKwh);
   const kw = Number(v.chargerPowerKw) > 0 ? Number(v.chargerPowerKw) : Number(settings.chargerKw);
   const loss = lossPctFor(v.location, v.chargeType, null);
-  const autoMin = autoEstimateDurationMin(v.startSoc, target, kwh, kw, loss);
+  const autoMin = autoEstimateDurationMin(v.startSoc, target, kwh, kw, loss, v.chargeType, v.location);
+  const acEstimate = isAcChargingEstimate(v.location, v.chargeType);
   hint.textContent = autoMin != null
-    ? 'Auto estimate: ' + fmtEstimateDuration(autoMin) + ' to reach ' + fmtNum(target) + '% based on ' + fmtNum(kwh) +
-      ' kWh battery + ' + fmtNum(kw) + ' kW charger (' + fmtNum(loss) + '% charging loss). Enter hr/min to override.'
+    ? 'Auto estimate' + (acEstimate ? ' (car-dashboard style)' : ' (DC)') + ': ' + fmtEstimateDuration(autoMin) +
+      ' to reach ' + fmtNum(target) + '% based on ' + fmtNum(kwh) + ' kWh battery + ' + fmtNum(kw) + ' kW ' +
+      (acEstimate ? 'AC charger' : 'DC charger (' + fmtNum(loss) + '% charging loss)') +
+      '. Enter hr/min to override.'
     : 'End time and end battery level (%) are optional — add them later if still charging. If estimated time is blank, the app estimates it from battery kWh and charger power.';
 }
 function updatePreview() {
@@ -3324,7 +3351,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.40';
+const APP_VERSION = '3.41';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5760,8 +5787,10 @@ function renderBatteryPill() {
       'Estimated complete by <strong>' + esc(fmtDate(localDateStr(finish)) + ', ' + fmtTime(localTimeStr(finish))) + '</strong><br>' +
       'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
       (estimate.auto
-        ? 'Auto estimate based on ' + esc(fmtNum(estimate.batteryKwh)) + ' kWh battery + ' +
-          esc(fmtNum(estimate.chargerKw)) + ' kW charger (' + esc(fmtNum(estimate.lossPct)) + '% charging loss).<br>'
+        ? 'Auto estimate' + (estimate.estimateBasis === 'ac-dashboard' ? ' (car-dashboard style)' : ' (DC)') +
+          ' based on ' + esc(fmtNum(estimate.batteryKwh)) + ' kWh battery + ' +
+          esc(fmtNum(estimate.chargerKw)) + ' kW charger' +
+          (estimate.estimateBasis === 'ac-dashboard' ? '' : ' (' + esc(fmtNum(estimate.lossPct)) + '% charging loss)') + '.<br>'
         : 'Based on your entered estimated time ' + esc(fmtEstimateDuration(estimate.durationMin)) + '.<br>') +
       '<small>Estimate only. The app cannot read live car battery directly.</small>';
   } else {
