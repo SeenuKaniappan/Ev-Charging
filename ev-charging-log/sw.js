@@ -1,6 +1,8 @@
 'use strict';
 
-const CACHE = 'ev-charging-log-v339';
+// Rollback to v3.37 behaviour: new cache name so phones on v3.38/v3.39
+// pick up the rolled-back files instead of serving a stale cache.
+const CACHE = 'ev-charging-log-v337-rollback1';
 const ASSETS = ['./', 'index.html', 'styles.css', 'script.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {
