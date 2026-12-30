@@ -274,6 +274,8 @@ function sanitizeVehicleRecord(raw) {
     serviceCentreWhatsapp: typeof raw.serviceCentreWhatsapp === 'string' ? raw.serviceCentreWhatsapp.trim().slice(0, 24) : '',
     serviceCentreMapLink: typeof raw.serviceCentreMapLink === 'string' && /^https:\/\/[^\s]+$/i.test(raw.serviceCentreMapLink.trim())
       ? raw.serviceCentreMapLink.trim().slice(0, 500) : '',
+    // v3.45: optional address (from map search or manual); old data gets ''.
+    serviceCentreAddress: typeof raw.serviceCentreAddress === 'string' ? raw.serviceCentreAddress.trim().slice(0, 300) : '',
     servicePreferredDate: isValidDateStr(raw.servicePreferredDate) ? raw.servicePreferredDate : '',
     isDefault: raw.isDefault === true
   };
@@ -3365,7 +3367,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.44';
+const APP_VERSION = '3.45';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4263,6 +4265,7 @@ function confirmRestore() {
       target.serviceCentrePhone = c.serviceCentrePhone || '';
       target.serviceCentreWhatsapp = c.serviceCentreWhatsapp || '';
       target.serviceCentreMapLink = c.serviceCentreMapLink || '';
+      target.serviceCentreAddress = c.serviceCentreAddress || '';
       target.servicePreferredDate = c.servicePreferredDate || '';
       target.isDefault = c.isDefault === true;
     });
@@ -5444,7 +5447,7 @@ function svcIcsText(v) {
     'DTSTAMP:' + stamp, 'DTSTART:' + ymd + 'T090000', 'DTEND:' + ymd + 'T100000',
     'SUMMARY:' + escIcs('Vehicle service — ' + v.name),
     'DESCRIPTION:' + escIcs(desc),
-    v.serviceCentreName ? 'LOCATION:' + escIcs(v.serviceCentreName) : '',
+    (v.serviceCentreAddress || v.serviceCentreName) ? 'LOCATION:' + escIcs([v.serviceCentreName, v.serviceCentreAddress].filter(Boolean).join(', ')) : '',
     'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY',
     'DESCRIPTION:' + escIcs('Reminder: vehicle service tomorrow — ' + v.name),
     'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
@@ -5452,7 +5455,7 @@ function svcIcsText(v) {
 function serviceBookingCardHtml(v) {
   const derv = healthDerived(v);
   const odo = healthCurrentOdometer(v);
-  const hasCentre = !!(v.serviceCentreName || v.serviceCentrePhone || v.serviceCentreWhatsapp || v.serviceCentreMapLink);
+  const hasCentre = !!(v.serviceCentreName || v.serviceCentrePhone || v.serviceCentreWhatsapp || v.serviceCentreMapLink || v.serviceCentreAddress);
   const dueBits = [];
   if (derv.nextServiceKm != null) {
     let t = 'Service due ' + Number(derv.nextServiceKm).toLocaleString('en-IN') + ' km';
@@ -5471,9 +5474,11 @@ function serviceBookingCardHtml(v) {
     '<h3>🔧 Service Booking Helper</h3>' +
     (dueBits.length ? '<p class="service-due">' + esc(dueBits.join(' · ')) + '</p>'
       : '<p class="hint">Add next service km/date in Vehicle Health above.</p>') +
+    (odo != null ? '<p class="hint">Current: ' + Number(odo).toLocaleString('en-IN') + ' km</p>' : '') +
     (hasCentre
       ? '<p class="service-centre"><strong>' + esc(v.serviceCentreName || 'Service centre') + '</strong>' +
-        ((v.serviceCentrePhone || v.serviceCentreWhatsapp) ? '<br>' + esc(v.serviceCentrePhone || v.serviceCentreWhatsapp) : '') +
+        ((v.serviceCentrePhone || v.serviceCentreWhatsapp) ? '<br>📞 ' + esc(v.serviceCentrePhone || v.serviceCentreWhatsapp) : '') +
+        (v.serviceCentreAddress ? '<br>📍 ' + esc(v.serviceCentreAddress) : '') +
         (v.servicePreferredDate ? '<br>Preferred date: ' + esc(fmtGarageDate(v.servicePreferredDate)) : '<br>Preferred date: choose below') + '</p>'
       : '<p class="hint">No service centre saved yet. Add it once — then call, WhatsApp, map and calendar are one tap.</p>') +
     '<div class="service-actions">' +
@@ -5488,11 +5493,25 @@ function serviceBookingCardHtml(v) {
     '<div class="actions"><button type="button" id="svcEditBtn" class="gold-btn">' +
       (hasCentre ? 'Edit Service Centre' : 'Add Service Centre') + '</button></div>' +
     '<form id="svcForm" class="hidden"><h3>' + (hasCentre ? 'Edit Service Centre' : 'Add Service Centre') + '</h3>' +
+      '<p class="svc-section">1. Phone number</p>' +
+      '<div class="service-actions">' +
+        '<button type="button" class="primary service-action" id="svcFromContactsBtn">📇 From Contacts</button>' +
+        '<button type="button" class="secondary service-action" id="svcManualPhoneBtn">⌨️ Enter Manually</button>' +
+      '</div>' +
+      '<p class="hint">Save the number in your phone Contacts first, then choose it here — or enter manually below.</p>' +
       '<label>Service centre name<input type="text" id="svcName" maxlength="120" placeholder="e.g. Tata Motors service centre" value="' + val(v.serviceCentreName) + '"></label>' +
       '<div class="grid2">' +
         '<label>Phone<input type="tel" id="svcPhone" inputmode="tel" autocomplete="tel" placeholder="+91 ..." value="' + val(v.serviceCentrePhone) + '"></label>' +
         '<label>WhatsApp (optional)<input type="tel" id="svcWhatsapp" inputmode="tel" placeholder="Same as phone if blank" value="' + val(v.serviceCentreWhatsapp) + '"></label>' +
       '</div>' +
+      '<p class="svc-section">2. Service centre location</p>' +
+      '<div class="service-actions">' +
+        '<button type="button" class="gold-btn service-action" id="svcSearchMapBtn">📍 Search on Map</button>' +
+        '<button type="button" class="secondary service-action" id="svcManualLocationBtn">⌨️ Enter Manually</button>' +
+      '</div>' +
+      '<p class="hint">Search the exact service centre name above, then tap a result — address and map link fill automatically. Or enter manually below.</p>' +
+      '<div id="svcMapResults" class="svc-map-results"></div>' +
+      '<label>Address (optional)<input type="text" id="svcAddress" maxlength="300" placeholder="Service centre address" value="' + val(v.serviceCentreAddress) + '"></label>' +
       '<label>Map link (optional, https://)<input type="url" id="svcMapLink" inputmode="url" placeholder="Paste Google Maps link" value="' + val(v.serviceCentreMapLink) + '"></label>' +
       '<label>Preferred service date<input type="date" id="svcPreferredDate" value="' + val(v.servicePreferredDate) + '"></label>' +
       '<div class="actions"><button type="submit" class="primary" id="svcSaveBtn">Save Service Centre</button>' +
@@ -5547,12 +5566,67 @@ function bindServiceBookingCard(v) {
     if (v.serviceCentreName && !$('grNotes').value) $('grNotes').value = 'Service at ' + v.serviceCentreName;
     $('grMessage').textContent = 'Enter service cost and next due km/date below — next service in Vehicle Health updates when you save.';
   });
+  const fromContacts = $('svcFromContactsBtn');
+  if (fromContacts) fromContacts.addEventListener('click', async () => {
+    const msgEl = $('svcMessage');
+    if (!navigator.contacts || typeof navigator.contacts.select !== 'function') {
+      msgEl.textContent = 'Contact picker is not available in this browser. Please enter manually, or use Android app.';
+      try { $('svcName').focus(); } catch (e) {}
+      return;
+    }
+    try {
+      const picked = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+      if (!picked || !picked.length) { msgEl.textContent = 'No contact chosen. You can enter manually below.'; return; }
+      const c = picked[0] || {};
+      const nm = Array.isArray(c.name) ? c.name[0] : c.name;
+      const tel = Array.isArray(c.tel) ? c.tel[0] : c.tel;
+      if (nm) $('svcName').value = String(nm).slice(0, 120);
+      if (tel) $('svcPhone').value = String(tel).slice(0, 24);
+      msgEl.textContent = 'Contact added. Please check name and number, then Save.';
+    } catch (e) {
+      msgEl.textContent = 'Contact picker is not available in this browser. Please enter manually, or use Android app.';
+      try { $('svcName').focus(); } catch (err) {}
+    }
+  });
+  const manualPhone = $('svcManualPhoneBtn');
+  if (manualPhone) manualPhone.addEventListener('click', () => {
+    $('svcMessage').textContent = 'Enter service centre name and phone number manually below.';
+    try { $('svcName').focus(); } catch (e) {}
+  });
+  const manualLoc = $('svcManualLocationBtn');
+  if (manualLoc) manualLoc.addEventListener('click', () => {
+    $('svcMessage').textContent = 'Enter address manually below, or paste a map link.';
+    try { $('svcAddress').focus(); } catch (e) {}
+  });
+  const searchMap = $('svcSearchMapBtn');
+  if (searchMap) searchMap.addEventListener('click', async () => {
+    const q = $('svcName').value.trim();
+    const box = $('svcMapResults');
+    if (!q) { $('svcMessage').textContent = 'Type the exact service centre name first, then tap Search on Map.'; try { $('svcName').focus(); } catch (e) {} return; }
+    box.innerHTML = '<p class="hint">Searching map…</p>';
+    try {
+      const res = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&q=' + encodeURIComponent(q));
+      if (!res.ok) throw new Error('search failed');
+      const data = await res.json();
+      if (!Array.isArray(data) || !data.length) { box.innerHTML = '<p class="hint">No map result found. Please enter address manually below.</p>'; return; }
+      box.innerHTML = data.map((r, i) => '<button type="button" class="secondary svc-map-result" data-idx="' + i + '">📍 ' + esc(String(r.display_name || q).slice(0, 220)) + '</button>').join('');
+      box.querySelectorAll('.svc-map-result').forEach((btn) => btn.addEventListener('click', () => {
+        const r = data[Number(btn.getAttribute('data-idx'))] || {};
+        $('svcAddress').value = String(r.display_name || '').slice(0, 300);
+        if (r.lat && r.lon) $('svcMapLink').value = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(r.lat + ',' + r.lon);
+        $('svcMessage').textContent = 'Location added from map. Please check, then Save.';
+      }));
+    } catch (e) {
+      box.innerHTML = '<p class="hint">Map search could not be completed. Please enter address manually below.</p>';
+    }
+  });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = $('svcName').value.trim();
     const phone = $('svcPhone').value.trim();
     const whatsapp = $('svcWhatsapp').value.trim();
     const mapLink = $('svcMapLink').value.trim();
+    const address = $('svcAddress') ? $('svcAddress').value.trim() : '';
     const pref = $('svcPreferredDate').value || '';
     const badPhone = (x) => x && (svcPhoneDigits(x).length < 7 || svcPhoneDigits(x).length > 15 || !/^\+?[\d\s()-]+$/.test(x));
     if (!name && !phone && !whatsapp) { $('svcMessage').textContent = 'Enter at least the service centre name or phone number.'; return; }
@@ -5566,6 +5640,7 @@ function bindServiceBookingCard(v) {
     target.serviceCentrePhone = phone.slice(0, 24);
     target.serviceCentreWhatsapp = whatsapp.slice(0, 24);
     target.serviceCentreMapLink = mapLink.slice(0, 500);
+    target.serviceCentreAddress = address.slice(0, 300);
     target.servicePreferredDate = pref;
     const ok = saveAllOrWarn(); scheduleDriveAutoSync();
     renderAll();
