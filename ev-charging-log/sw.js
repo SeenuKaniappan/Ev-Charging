@@ -2,8 +2,8 @@
 
 // Rollback to v3.37 behaviour: new cache name so phones on v3.38/v3.39
 // pick up the rolled-back files instead of serving a stale cache.
-const CACHE = 'ev-charging-log-v337-rollback1';
-const ASSETS = ['./', 'index.html', 'styles.css', 'script.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'ev-charging-log-v337-rollback2';
+const ASSETS = ['./', 'index.html', 'styles.css?v=337r2', 'script.js?v=337r2', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
