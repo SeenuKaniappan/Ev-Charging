@@ -3358,7 +3358,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.42';
+const APP_VERSION = '3.43';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5114,16 +5114,57 @@ function fmtGarageDate(dateStr) {
   return isNaN(d) ? dateStr : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function garageNextDue(vehicleId) {
-  const items = [];
+  // v3.43: consider Vehicle Health fields too, not only records/documents
+  // with a next due date (health-only service km / insurance expiry used
+  // to show a contradictory 'No upcoming due date yet' below the card).
+  const v = getVehicle(vehicleId);
+  const dateItems = [], kmItems = [], seen = {};
+  const addDate = (type, date, label) => {
+    if (!date || !isValidDateStr(date)) return;
+    const key = type + '|' + date;
+    if (seen[key]) return;
+    seen[key] = true;
+    dateItems.push({ date: date, label: label });
+  };
+  const kmLeftText = (dueKm, odo) => {
+    if (odo == null) return '';
+    const left = Math.round(dueKm - odo);
+    return left < 0 ? ' (' + Math.abs(left).toLocaleString('en-IN') + ' km overdue)'
+      : ' (' + left.toLocaleString('en-IN') + ' km left)';
+  };
   garageRecordsFor(vehicleId).forEach((r) => {
-    if (r.nextDueDate) items.push({ date: r.nextDueDate, label: r.type + ' due ' + fmtGarageDate(r.nextDueDate) });
+    if (r.nextDueDate) addDate(r.type, r.nextDueDate, r.type + ' due ' + fmtGarageDate(r.nextDueDate));
   });
   garageDocumentsFor(vehicleId).forEach((d) => {
-    if (d.expiryDate) items.push({ date: d.expiryDate, label: d.type + ' expires ' + fmtGarageDate(d.expiryDate) });
+    if (d.expiryDate) addDate(d.type, d.expiryDate, d.type + ' expires ' + fmtGarageDate(d.expiryDate));
   });
-  if (!items.length) return '';
-  items.sort((a, b) => a.date.localeCompare(b.date));
-  return '⏰ ' + items[0].label;
+  if (v) {
+    const d = healthDerived(v);
+    const odo = healthCurrentOdometer(v);
+    addDate('Service', d.nextServiceDate, 'Service due ' + fmtGarageDate(d.nextServiceDate));
+    addDate('Insurance', d.insuranceExpiryDate, 'Insurance expires ' + fmtGarageDate(d.insuranceExpiryDate));
+    if ((v.fuel || 'electric') !== 'electric') {
+      addDate('PUC', d.pucExpiryDate, 'PUC expires ' + fmtGarageDate(d.pucExpiryDate));
+    }
+    if (d.nextServiceKm != null) {
+      kmItems.push('Service due at ' + Number(d.nextServiceKm).toLocaleString('en-IN') + ' km' + kmLeftText(d.nextServiceKm, odo));
+    }
+    const tyreRecKm = garageRecordsFor(vehicleId)
+      .filter((r) => r.type === 'Tyre' && r.nextDueKm != null)
+      .map((r) => r.nextDueKm).sort((a, b) => a - b)[0];
+    if (tyreRecKm != null) {
+      kmItems.push('Tyre rotation due at ' + Number(tyreRecKm).toLocaleString('en-IN') + ' km' + kmLeftText(tyreRecKm, odo));
+    } else if (d.tyreRotationLastKm != null) {
+      const dueKm = d.tyreRotationLastKm + (d.tyreRotationIntervalKm || 10000);
+      kmItems.push('Tyre rotation due at ' + Number(dueKm).toLocaleString('en-IN') + ' km' + kmLeftText(dueKm, odo));
+    }
+  }
+  dateItems.sort((a, b) => a.date.localeCompare(b.date));
+  const parts = [];
+  if (dateItems.length) parts.push(dateItems[0].label);
+  kmItems.forEach((k) => parts.push(k));
+  if (!parts.length) return '';
+  return '⏰ ' + parts.join(' · ');
 }
 
 // ---- v3.42 Vehicle Health Card (Seenu-approved design, existing UI) ----
@@ -5388,7 +5429,7 @@ function renderGarage() {
     '<div><span>Charging sessions</span><strong>' +
       sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length + '</strong></div>' +
     '</div>' + vehicleHealthCardHtml(v) + (due ? '<p class="message">' + esc(due) + '</p>' :
-      '<p class="hint">No upcoming due date yet. Add a Service or Insurance record with a next due date.</p>');
+      '<p class="hint">No upcoming due yet. Add Service or Insurance details in Vehicle Health above, or in Records.</p>');
   bindVehicleHealthCard(v);
   $('garageRecordsTotal').innerHTML = '<strong>Total expense: ' + fmtMoney(total) + '</strong>' +
     '<small> · ' + records.length + ' record' + (records.length === 1 ? '' : 's') + '</small>';
