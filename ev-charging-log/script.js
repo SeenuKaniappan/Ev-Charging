@@ -4881,7 +4881,8 @@ function renderVehicleList() {
       isChargeableVehicle(v) && v.batteryKwh ? fmtNum(Number(v.batteryKwh)) + ' kWh' :
         (v.tankLitres ? fmtNum(v.tankLitres) + ' L tank' : ''),
       count ? count + ' charging session' + (count === 1 ? '' : 's') : ''].filter(Boolean).join(' · ');
-    return '<div class="vehicle-card garage-vehicle-card">' +
+    return '<div class="vehicle-card garage-vehicle-card" data-veh-card="' + esc(v.id) +
+      '" role="button" tabindex="0" aria-label="Open ' + esc(v.name) + '">' +
       '<span class="vehicle-icon" aria-hidden="true">' + vehicleIcon(v.type) + '</span>' +
       '<div class="vehicle-info"><strong>' + esc(v.name) + '</strong>' +
       '<small>' + esc(meta) + '</small>' +
@@ -4896,6 +4897,18 @@ function renderVehicleList() {
       (settings.vehicles.length <= 1 ? ' disabled title="Cannot delete your only vehicle"' : '') + '>Delete</button>' +
       '</div></div>';
   }).join('');
+  // v3.43: whole vehicle card tappable to open detail; buttons inside
+  // (Open/Select/Edit/Delete) keep their own action only.
+  box.querySelectorAll('[data-veh-card]').forEach((card) => {
+    const openCard = (e) => {
+      if (e.target.closest('button, a, input, select, textarea, label')) return;
+      openGarageVehicle(card.getAttribute('data-veh-card'));
+    };
+    card.addEventListener('click', openCard);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(e); }
+    });
+  });
   box.querySelectorAll('[data-veh-open]').forEach((btn) =>
     btn.addEventListener('click', () => openGarageVehicle(btn.getAttribute('data-veh-open'))));
   box.querySelectorAll('[data-veh-select]').forEach((btn) =>
