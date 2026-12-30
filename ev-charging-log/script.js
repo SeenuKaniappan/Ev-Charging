@@ -268,6 +268,13 @@ function sanitizeVehicleRecord(raw) {
     tyreRotationLastKm: posOrNull(raw.tyreRotationLastKm),
     tyreRotationLastDate: isValidDateStr(raw.tyreRotationLastDate) ? raw.tyreRotationLastDate : '',
     tyreRotationIntervalKm: posOrNull(raw.tyreRotationIntervalKm) > 0 ? posOrNull(raw.tyreRotationIntervalKm) : null,
+    // v3.44 Service Booking Helper fields (optional; no personal defaults).
+    serviceCentreName: typeof raw.serviceCentreName === 'string' ? raw.serviceCentreName.trim().slice(0, 120) : '',
+    serviceCentrePhone: typeof raw.serviceCentrePhone === 'string' ? raw.serviceCentrePhone.trim().slice(0, 24) : '',
+    serviceCentreWhatsapp: typeof raw.serviceCentreWhatsapp === 'string' ? raw.serviceCentreWhatsapp.trim().slice(0, 24) : '',
+    serviceCentreMapLink: typeof raw.serviceCentreMapLink === 'string' && /^https:\/\/[^\s]+$/i.test(raw.serviceCentreMapLink.trim())
+      ? raw.serviceCentreMapLink.trim().slice(0, 500) : '',
+    servicePreferredDate: isValidDateStr(raw.servicePreferredDate) ? raw.servicePreferredDate : '',
     isDefault: raw.isDefault === true
   };
 }
@@ -3358,7 +3365,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.43';
+const APP_VERSION = '3.44';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4252,6 +4259,11 @@ function confirmRestore() {
       target.tyreRotationLastKm = c.tyreRotationLastKm != null ? c.tyreRotationLastKm : null;
       target.tyreRotationLastDate = c.tyreRotationLastDate || '';
       target.tyreRotationIntervalKm = c.tyreRotationIntervalKm != null ? c.tyreRotationIntervalKm : null;
+      target.serviceCentreName = c.serviceCentreName || '';
+      target.serviceCentrePhone = c.serviceCentrePhone || '';
+      target.serviceCentreWhatsapp = c.serviceCentreWhatsapp || '';
+      target.serviceCentreMapLink = c.serviceCentreMapLink || '';
+      target.servicePreferredDate = c.servicePreferredDate || '';
       target.isDefault = c.isDefault === true;
     });
     settings = backup.settings;
@@ -5386,6 +5398,182 @@ function bindVehicleHealthCard(v) {
     if (msg) msg.textContent = ok ? 'Vehicle health details saved.' : SAVE_FAIL_MSG;
   });
 }
+
+// ---- v3.44 Service Booking Helper (point 6, no car hardware) ----
+// User-saved service centre details only; no personal defaults hardcoded.
+function svcPhoneDigits(x) { return String(x || '').replace(/[^\d]/g, ''); }
+function svcTelHref(x) {
+  const raw = String(x || '').trim();
+  const d = svcPhoneDigits(raw);
+  return d ? 'tel:' + (raw.startsWith('+') ? '+' : '') + d : '';
+}
+function svcWhatsappHref(v) {
+  let d = svcPhoneDigits(v.serviceCentreWhatsapp || v.serviceCentrePhone || '');
+  if (d.length === 10) d = '91' + d; // Indian mobile without country code
+  if (!d) return '';
+  const derv = healthDerived(v);
+  const odo = healthCurrentOdometer(v);
+  const lines = ['Hello, I would like to book a vehicle service.',
+    'Vehicle: ' + v.name + (v.plate ? ' (' + v.plate + ')' : '')];
+  if (odo != null) lines.push('Odometer: ' + Number(odo).toLocaleString('en-IN') + ' km');
+  if (derv.nextServiceKm != null) lines.push('Service due at: ' + Number(derv.nextServiceKm).toLocaleString('en-IN') + ' km');
+  if (derv.nextServiceDate) lines.push('Service due date: ' + fmtGarageDate(derv.nextServiceDate));
+  if (v.servicePreferredDate) lines.push('Preferred date: ' + fmtGarageDate(v.servicePreferredDate));
+  lines.push('Please confirm an appointment. Thank you.');
+  return 'https://wa.me/' + d + '?text=' + encodeURIComponent(lines.join('\n'));
+}
+function svcMapHref(v) {
+  if (v.serviceCentreMapLink) return v.serviceCentreMapLink;
+  const q = (v.serviceCentreName || (v.brand ? v.brand + ' service centre' : 'vehicle service centre')).trim();
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+}
+function svcIcsText(v) {
+  const derv = healthDerived(v);
+  const odo = healthCurrentOdometer(v);
+  const ymd = String(v.servicePreferredDate || '').replace(/-/g, '');
+  const escIcs = (x) => String(x || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const desc = ['Vehicle: ' + v.name + (v.plate ? ' (' + v.plate + ')' : ''),
+    v.serviceCentreName ? 'Service centre: ' + v.serviceCentreName : '',
+    (v.serviceCentrePhone || v.serviceCentreWhatsapp) ? 'Phone: ' + (v.serviceCentrePhone || v.serviceCentreWhatsapp) : '',
+    odo != null ? 'Odometer: ' + Number(odo).toLocaleString('en-IN') + ' km' : '',
+    derv.nextServiceKm != null ? 'Service due at: ' + Number(derv.nextServiceKm).toLocaleString('en-IN') + ' km' : ''
+  ].filter(Boolean).join('\n');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//EV Charging Log//Service Booking//EN',
+    'BEGIN:VEVENT', 'UID:service-' + v.id + '-' + ymd + '@evcharginglog',
+    'DTSTAMP:' + stamp, 'DTSTART:' + ymd + 'T090000', 'DTEND:' + ymd + 'T100000',
+    'SUMMARY:' + escIcs('Vehicle service — ' + v.name),
+    'DESCRIPTION:' + escIcs(desc),
+    v.serviceCentreName ? 'LOCATION:' + escIcs(v.serviceCentreName) : '',
+    'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY',
+    'DESCRIPTION:' + escIcs('Reminder: vehicle service tomorrow — ' + v.name),
+    'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+}
+function serviceBookingCardHtml(v) {
+  const derv = healthDerived(v);
+  const odo = healthCurrentOdometer(v);
+  const hasCentre = !!(v.serviceCentreName || v.serviceCentrePhone || v.serviceCentreWhatsapp || v.serviceCentreMapLink);
+  const dueBits = [];
+  if (derv.nextServiceKm != null) {
+    let t = 'Service due ' + Number(derv.nextServiceKm).toLocaleString('en-IN') + ' km';
+    if (odo != null) {
+      const left = Math.round(derv.nextServiceKm - odo);
+      t += left < 0 ? ' · ' + Math.abs(left).toLocaleString('en-IN') + ' km overdue'
+        : ' · ' + left.toLocaleString('en-IN') + ' km left';
+    }
+    dueBits.push(t);
+  }
+  if (derv.nextServiceDate) dueBits.push('Due ' + fmtGarageDate(derv.nextServiceDate));
+  const val = (x) => x ? esc(String(x)) : '';
+  const tel = svcTelHref(v.serviceCentrePhone || v.serviceCentreWhatsapp);
+  const wa = svcWhatsappHref(v);
+  return '<div class="health-card service-card" id="serviceBookingCard">' +
+    '<h3>🔧 Service Booking Helper</h3>' +
+    (dueBits.length ? '<p class="service-due">' + esc(dueBits.join(' · ')) + '</p>'
+      : '<p class="hint">Add next service km/date in Vehicle Health above.</p>') +
+    (hasCentre
+      ? '<p class="service-centre"><strong>' + esc(v.serviceCentreName || 'Service centre') + '</strong>' +
+        ((v.serviceCentrePhone || v.serviceCentreWhatsapp) ? '<br>' + esc(v.serviceCentrePhone || v.serviceCentreWhatsapp) : '') +
+        (v.servicePreferredDate ? '<br>Preferred date: ' + esc(fmtGarageDate(v.servicePreferredDate)) : '<br>Preferred date: choose below') + '</p>'
+      : '<p class="hint">No service centre saved yet. Add it once — then call, WhatsApp, map and calendar are one tap.</p>') +
+    '<div class="service-actions">' +
+      (tel ? '<a class="primary service-action" id="svcCallBtn" href="' + esc(tel) + '">📞 Call Centre</a>'
+           : '<button type="button" class="primary service-action" id="svcCallBtn">📞 Call Centre</button>') +
+      (wa ? '<a class="secondary service-action" id="svcWhatsappBtn" href="' + esc(wa) + '" target="_blank" rel="noopener">💬 WhatsApp</a>'
+          : '<button type="button" class="secondary service-action" id="svcWhatsappBtn">💬 WhatsApp</button>') +
+      '<a class="secondary service-action" id="svcMapBtn" href="' + esc(svcMapHref(v)) + '" target="_blank" rel="noopener">📍 Open Map</a>' +
+      '<button type="button" class="secondary service-action" id="svcCalendarBtn">📅 Add to Phone Calendar</button>' +
+    '</div>' +
+    '<p class="hint">WhatsApp message is auto-filled with vehicle, odometer and service due. You confirm the booking with the centre.</p>' +
+    '<div class="actions"><button type="button" id="svcEditBtn" class="gold-btn">' +
+      (hasCentre ? 'Edit Service Centre' : 'Add Service Centre') + '</button></div>' +
+    '<form id="svcForm" class="hidden"><h3>' + (hasCentre ? 'Edit Service Centre' : 'Add Service Centre') + '</h3>' +
+      '<label>Service centre name<input type="text" id="svcName" maxlength="120" placeholder="e.g. Tata Motors service centre" value="' + val(v.serviceCentreName) + '"></label>' +
+      '<div class="grid2">' +
+        '<label>Phone<input type="tel" id="svcPhone" inputmode="tel" autocomplete="tel" placeholder="+91 ..." value="' + val(v.serviceCentrePhone) + '"></label>' +
+        '<label>WhatsApp (optional)<input type="tel" id="svcWhatsapp" inputmode="tel" placeholder="Same as phone if blank" value="' + val(v.serviceCentreWhatsapp) + '"></label>' +
+      '</div>' +
+      '<label>Map link (optional, https://)<input type="url" id="svcMapLink" inputmode="url" placeholder="Paste Google Maps link" value="' + val(v.serviceCentreMapLink) + '"></label>' +
+      '<label>Preferred service date<input type="date" id="svcPreferredDate" value="' + val(v.servicePreferredDate) + '"></label>' +
+      '<div class="actions"><button type="submit" class="primary" id="svcSaveBtn">Save Service Centre</button>' +
+      '<button type="button" id="svcCancelBtn" class="secondary">Cancel</button></div>' +
+      '<p id="svcMessage" class="message" role="status"></p></form>' +
+    '<button type="button" id="svcDoneBtn" class="ghost-btn">✅ Service Done — Add Record / Update Next Service</button>' +
+    '<p id="svcCardMessage" class="message" role="status"></p></div>';
+}
+function bindServiceBookingCard(v) {
+  const form = $('svcForm');
+  if (!form) return;
+  const openForm = (msg) => {
+    form.classList.remove('hidden');
+    if (msg) $('svcMessage').textContent = msg;
+    try { form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  };
+  const edit = $('svcEditBtn');
+  if (edit) edit.addEventListener('click', () => form.classList.contains('hidden') ? openForm('') : form.classList.add('hidden'));
+  const cancel = $('svcCancelBtn');
+  if (cancel) cancel.addEventListener('click', () => form.classList.add('hidden'));
+  const call = $('svcCallBtn');
+  if (call && call.tagName === 'BUTTON') call.addEventListener('click', () => openForm('Add the service centre phone number first, then tap Call Centre.'));
+  const wa = $('svcWhatsappBtn');
+  if (wa && wa.tagName === 'BUTTON') wa.addEventListener('click', () => openForm('Add the service centre WhatsApp or phone number first.'));
+  const cal = $('svcCalendarBtn');
+  if (cal) cal.addEventListener('click', () => {
+    const target = getVehicle(v.id);
+    if (!target || !target.servicePreferredDate || !isValidDateStr(target.servicePreferredDate)) {
+      openForm('Choose your preferred service date first, save, then tap Add to Phone Calendar.');
+      return;
+    }
+    try {
+      const blob = new Blob([svcIcsText(target)], { type: 'text/calendar;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'vehicle-service-' + target.servicePreferredDate + '.ics';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+      $('svcCardMessage').textContent = 'Calendar file ready — open it and tap Add. Reminder is set for 1 day before.';
+    } catch (e) {
+      $('svcCardMessage').textContent = 'Could not create the calendar file on this browser.';
+    }
+  });
+  const done = $('svcDoneBtn');
+  if (done) done.addEventListener('click', () => {
+    garageTab = 'records'; renderGarage();
+    openGarageRecordForm(null);
+    $('grType').value = 'Service';
+    $('grDate').value = localDateStr(new Date());
+    const odo = healthCurrentOdometer(v);
+    if (odo != null) $('grOdometerKm').value = odo;
+    if (v.serviceCentreName && !$('grNotes').value) $('grNotes').value = 'Service at ' + v.serviceCentreName;
+    $('grMessage').textContent = 'Enter service cost and next due km/date below — next service in Vehicle Health updates when you save.';
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('svcName').value.trim();
+    const phone = $('svcPhone').value.trim();
+    const whatsapp = $('svcWhatsapp').value.trim();
+    const mapLink = $('svcMapLink').value.trim();
+    const pref = $('svcPreferredDate').value || '';
+    const badPhone = (x) => x && (svcPhoneDigits(x).length < 7 || svcPhoneDigits(x).length > 15 || !/^\+?[\d\s()-]+$/.test(x));
+    if (!name && !phone && !whatsapp) { $('svcMessage').textContent = 'Enter at least the service centre name or phone number.'; return; }
+    if (badPhone(phone) || badPhone(whatsapp)) { $('svcMessage').textContent = 'Please enter a valid phone / WhatsApp number (7 to 15 digits).'; return; }
+    if (mapLink && !/^https:\/\/[^\s]+$/i.test(mapLink)) { $('svcMessage').textContent = 'Map link must start with https:// or leave it blank.'; return; }
+    if (pref && !isValidDateStr(pref)) { $('svcMessage').textContent = 'Please choose a valid preferred date.'; return; }
+    if (pref && healthDaysUntil(pref) < 0) { $('svcMessage').textContent = 'Preferred date is in the past. Please choose a future date.'; return; }
+    const target = getVehicle(v.id);
+    if (!target) { $('svcMessage').textContent = 'Vehicle not found.'; return; }
+    target.serviceCentreName = name.slice(0, 120);
+    target.serviceCentrePhone = phone.slice(0, 24);
+    target.serviceCentreWhatsapp = whatsapp.slice(0, 24);
+    target.serviceCentreMapLink = mapLink.slice(0, 500);
+    target.servicePreferredDate = pref;
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    renderAll();
+    const msg = $('garageMessage');
+    if (msg) msg.textContent = ok ? 'Service centre saved.' : SAVE_FAIL_MSG;
+  });
+}
+
 function renderVehicleHealthAlert() {
   const el = $('homeHealthAlert');
   if (!el) return;
@@ -5441,9 +5629,10 @@ function renderGarage() {
     '<div><span>Documents</span><strong>' + docs.length + '</strong></div>' +
     '<div><span>Charging sessions</span><strong>' +
       sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length + '</strong></div>' +
-    '</div>' + vehicleHealthCardHtml(v) + (due ? '<p class="message">' + esc(due) + '</p>' :
+    '</div>' + vehicleHealthCardHtml(v) + serviceBookingCardHtml(v) + (due ? '<p class="message">' + esc(due) + '</p>' :
       '<p class="hint">No upcoming due yet. Add Service or Insurance details in Vehicle Health above, or in Records.</p>');
   bindVehicleHealthCard(v);
+  bindServiceBookingCard(v);
   $('garageRecordsTotal').innerHTML = '<strong>Total expense: ' + fmtMoney(total) + '</strong>' +
     '<small> · ' + records.length + ' record' + (records.length === 1 ? '' : 's') + '</small>';
   $('garageRecordList').innerHTML = records.length ? records.map((r) =>
@@ -5562,6 +5751,14 @@ if ($('garageRecordForm')) $('garageRecordForm').addEventListener('submit', (e) 
   if (editingGarageRecordId) {
     settings.garageRecords = settings.garageRecords.map((x) => x.id === rec.id ? rec : x);
   } else settings.garageRecords.push(rec);
+  // v3.44: a Service record with next due also updates Vehicle Health.
+  if (rec.type === 'Service' && (rec.nextDueKm != null || rec.nextDueDate)) {
+    const veh = getVehicle(rec.vehicleId);
+    if (veh) {
+      if (rec.nextDueKm != null) veh.nextServiceKm = rec.nextDueKm;
+      if (rec.nextDueDate) veh.nextServiceDate = rec.nextDueDate;
+    }
+  }
   const ok = saveAllOrWarn(); scheduleDriveAutoSync();
   $('garageRecordForm').classList.add('hidden');
   editingGarageRecordId = null;

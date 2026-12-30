@@ -387,3 +387,11 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .home-health-alert{border-color:#8a6d1f;padding:14px 16px}
 .health-alert-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .health-alert-row .vehicle-info small{display:block;color:var(--gold);line-height:1.55;margin-top:3px}
+
+/* v3.44 Service Booking Helper (existing dark teal/green/gold UI) */
+.service-card .service-due{color:var(--gold);font-weight:800;margin:6px 0}
+.service-card .service-centre{line-height:1.6;margin:8px 0}
+.service-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:12px 0}
+.service-action{display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;min-height:52px;padding:12px 8px;box-sizing:border-box}
+#svcForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
+#svcDoneBtn{margin-top:12px}
