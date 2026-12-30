@@ -261,6 +261,13 @@ function sanitizeVehicleRecord(raw) {
     tankLitres: posOrNull(raw.tankLitres) > 0 ? posOrNull(raw.tankLitres) : null,
     purchaseDate: isValidDateStr(raw.purchaseDate) ? raw.purchaseDate : '',
     odometerKm: posOrNull(raw.odometerKm),
+    // v3.42 Vehicle Health Card fields (optional; old vehicles get null/'').
+    nextServiceKm: posOrNull(raw.nextServiceKm) > 0 ? posOrNull(raw.nextServiceKm) : null,
+    nextServiceDate: isValidDateStr(raw.nextServiceDate) ? raw.nextServiceDate : '',
+    insuranceExpiryDate: isValidDateStr(raw.insuranceExpiryDate) ? raw.insuranceExpiryDate : '',
+    tyreRotationLastKm: posOrNull(raw.tyreRotationLastKm),
+    tyreRotationLastDate: isValidDateStr(raw.tyreRotationLastDate) ? raw.tyreRotationLastDate : '',
+    tyreRotationIntervalKm: posOrNull(raw.tyreRotationIntervalKm) > 0 ? posOrNull(raw.tyreRotationIntervalKm) : null,
     isDefault: raw.isDefault === true
   };
 }
@@ -1762,7 +1769,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { try { renderVehicleHealthAlert(); } catch (e) {} try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -3351,7 +3358,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.41';
+const APP_VERSION = '3.42';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4239,6 +4246,12 @@ function confirmRestore() {
       target.tankLitres = c.tankLitres != null ? c.tankLitres : null;
       target.purchaseDate = c.purchaseDate || '';
       target.odometerKm = c.odometerKm != null ? c.odometerKm : null;
+      target.nextServiceKm = c.nextServiceKm != null ? c.nextServiceKm : null;
+      target.nextServiceDate = c.nextServiceDate || '';
+      target.insuranceExpiryDate = c.insuranceExpiryDate || '';
+      target.tyreRotationLastKm = c.tyreRotationLastKm != null ? c.tyreRotationLastKm : null;
+      target.tyreRotationLastDate = c.tyreRotationLastDate || '';
+      target.tyreRotationIntervalKm = c.tyreRotationIntervalKm != null ? c.tyreRotationIntervalKm : null;
       target.isDefault = c.isDefault === true;
     });
     settings = backup.settings;
@@ -5112,6 +5125,231 @@ function garageNextDue(vehicleId) {
   items.sort((a, b) => a.date.localeCompare(b.date));
   return '⏰ ' + items[0].label;
 }
+
+// ---- v3.42 Vehicle Health Card (Seenu-approved design, existing UI) ----
+// Data: editable vehicle health fields, falling back to existing Garage
+// records/documents so old data already entered is used, never overwritten.
+function healthDaysUntil(dateStr) {
+  if (!dateStr || !isValidDateStr(dateStr)) return null;
+  const today = localDateStr(new Date());
+  return Math.round((Date.parse(dateStr + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+}
+function healthCurrentOdometer(v) {
+  if (!v) return null;
+  let latest = null;
+  try { const st = latestVehicleState(v.id); if (st && st.odo != null && st.odo !== '' && isFinite(Number(st.odo))) latest = Number(st.odo); } catch (e) {}
+  const own = v.odometerKm != null && isFinite(Number(v.odometerKm)) ? Number(v.odometerKm) : null;
+  if (latest == null) return own;
+  if (own == null) return latest;
+  return Math.max(latest, own); // odometer only moves forward
+}
+function healthDerived(v) {
+  const records = garageRecordsFor(v.id);
+  const docs = garageDocumentsFor(v.id);
+  const svc = records.find((r) => r.type === 'Service' && (r.nextDueKm != null || r.nextDueDate));
+  const insDoc = docs.find((d) => d.type === 'Insurance' && d.expiryDate);
+  const insRec = records.find((r) => r.type === 'Insurance' && r.nextDueDate);
+  const pucDoc = docs.find((d) => d.type === 'PUC' && d.expiryDate);
+  const pucRec = records.find((r) => r.type === 'PUC' && r.nextDueDate);
+  const tyre = records.find((r) => r.type === 'Tyre');
+  return {
+    nextServiceKm: v.nextServiceKm != null ? v.nextServiceKm : (svc ? svc.nextDueKm : null),
+    nextServiceDate: v.nextServiceDate || (svc ? svc.nextDueDate : '') || '',
+    insuranceExpiryDate: v.insuranceExpiryDate || (insDoc ? insDoc.expiryDate : '') || (insRec ? insRec.nextDueDate : '') || '',
+    pucExpiryDate: (pucDoc ? pucDoc.expiryDate : '') || (pucRec ? pucRec.nextDueDate : '') || '',
+    tyreRotationLastKm: v.tyreRotationLastKm != null ? v.tyreRotationLastKm : (tyre ? tyre.odometerKm : null),
+    tyreRotationLastDate: v.tyreRotationLastDate || (tyre ? tyre.date : '') || '',
+    tyreRotationIntervalKm: v.tyreRotationIntervalKm != null ? v.tyreRotationIntervalKm : 10000
+  };
+}
+function vehicleHealth(v) {
+  const d = healthDerived(v);
+  const odo = healthCurrentOdometer(v);
+  const items = [];
+  const dateStatus = (days) => days == null ? 'nodata' : (days < 0 ? 'overdue' : (days <= 30 ? 'soon' : 'ok'));
+  const worse = (a, b) => {
+    const rank = { overdue: 3, soon: 2, ok: 1, nodata: 0, na: 0 };
+    return (rank[a] || 0) >= (rank[b] || 0) ? a : b;
+  };
+  // Service (km and/or date, worst wins)
+  {
+    let status = 'nodata', badge = 'Add details', sub = 'Add next service km or date';
+    const bits = [];
+    if (d.nextServiceKm != null) {
+      bits.push('Due ' + Number(d.nextServiceKm).toLocaleString('en-IN') + ' km');
+      if (odo != null) {
+        const left = Math.round(d.nextServiceKm - odo);
+        badge = left < 0 ? Math.abs(left).toLocaleString('en-IN') + ' km overdue' : left.toLocaleString('en-IN') + ' km left';
+        status = worse(status, left < 0 ? 'overdue' : (left <= 1000 ? 'soon' : 'ok'));
+      } else badge = 'Due ' + Number(d.nextServiceKm).toLocaleString('en-IN') + ' km';
+    }
+    if (d.nextServiceDate) {
+      const days = healthDaysUntil(d.nextServiceDate);
+      bits.push('Due ' + fmtGarageDate(d.nextServiceDate));
+      status = worse(status, dateStatus(days));
+      if (d.nextServiceKm == null || odo == null) {
+        badge = days < 0 ? 'Overdue ' + Math.abs(days) + 'd' : (days === 0 ? 'Due today' : days + ' days left');
+      }
+    }
+    if (bits.length) sub = bits.join(' · ');
+    items.push({ key: 'service', icon: '🔧', title: 'Service', sub: sub, badge: badge, status: status });
+  }
+  // Insurance
+  {
+    const days = healthDaysUntil(d.insuranceExpiryDate);
+    items.push({ key: 'insurance', icon: '🛡️', title: 'Insurance',
+      sub: d.insuranceExpiryDate ? 'Expires ' + fmtGarageDate(d.insuranceExpiryDate) : 'Add insurance expiry date',
+      badge: days == null ? 'Add details' : (days < 0 ? 'Expired ' + Math.abs(days) + 'd ago' : (days === 0 ? 'Expires today' : (days <= 30 ? days + ' days left' : 'OK'))),
+      status: dateStatus(days) });
+  }
+  // PUC: NA for pure EV (Seenu-approved), real expiry for other fuels
+  if ((v.fuel || 'electric') === 'electric') {
+    items.push({ key: 'puc', icon: '🌿', title: 'PUC', sub: 'Not required for EV', badge: 'NA', status: 'na' });
+  } else {
+    const days = healthDaysUntil(d.pucExpiryDate);
+    items.push({ key: 'puc', icon: '🌿', title: 'PUC',
+      sub: d.pucExpiryDate ? 'Expires ' + fmtGarageDate(d.pucExpiryDate) : 'Add PUC expiry in Documents',
+      badge: days == null ? 'Add details' : (days < 0 ? 'Expired ' + Math.abs(days) + 'd ago' : (days <= 30 ? days + ' days left' : 'OK')),
+      status: dateStatus(days) });
+  }
+  // Battery trend from trips (km per 1%)
+  if (isChargeableVehicle(v)) {
+    let km = 0, pct = 0, count = 0;
+    (settings.trips || []).filter((t) => t.vehicleId === v.id).forEach((t) => {
+      try { const c = tripCalc(t); if (c.distanceKm > 0 && c.batteryUsedPct > 0) { km += c.distanceKm; pct += c.batteryUsedPct; count++; } } catch (e) {}
+    });
+    const kmPer = pct > 0 ? Math.round(km / pct * 10) / 10 : null;
+    items.push({ key: 'battery', icon: '🔋', title: 'Battery trend',
+      sub: kmPer != null ? kmPer + ' km per 1% · ' + count + ' trip' + (count === 1 ? '' : 's') : 'Add a trip to see km per 1%',
+      badge: kmPer != null ? 'Stable' : 'No data', status: kmPer != null ? 'ok' : 'nodata' });
+  }
+  // Tyre rotation
+  {
+    let status = 'nodata', badge = 'Add details', sub = 'Add last rotation km or date';
+    const interval = d.tyreRotationIntervalKm || 10000;
+    if (d.tyreRotationLastKm != null && odo != null) {
+      const dueKm = d.tyreRotationLastKm + interval;
+      const left = Math.round(dueKm - odo);
+      sub = 'Last at ' + Number(d.tyreRotationLastKm).toLocaleString('en-IN') + ' km · every ' + Number(interval).toLocaleString('en-IN') + ' km';
+      badge = left < 0 ? 'Check now' : (left <= 1000 ? 'Check soon' : left.toLocaleString('en-IN') + ' km left');
+      status = left < 0 ? 'overdue' : (left <= 1000 ? 'soon' : 'ok');
+    } else if (d.tyreRotationLastDate) {
+      const days = healthDaysUntil(d.tyreRotationLastDate);
+      const age = days == null ? null : -days;
+      sub = 'Last ' + fmtGarageDate(d.tyreRotationLastDate);
+      badge = age != null && age >= 180 ? 'Check soon' : 'OK';
+      status = age != null && age >= 180 ? 'soon' : 'ok';
+    } else if (d.tyreRotationLastKm != null) {
+      sub = 'Last at ' + Number(d.tyreRotationLastKm).toLocaleString('en-IN') + ' km';
+      badge = 'Add odometer';
+    }
+    items.push({ key: 'tyre', icon: '🛞', title: 'Tyre rotation', sub: sub, badge: badge, status: status });
+  }
+  const scored = items.filter((i) => ['ok', 'soon', 'overdue'].includes(i.status));
+  const score = scored.length
+    ? Math.round(scored.reduce((a, i) => a + (i.status === 'ok' ? 100 : (i.status === 'soon' ? 60 : 0)), 0) / scored.length)
+    : null;
+  const alerts = items.filter((i) => i.status === 'soon' || i.status === 'overdue');
+  return { items: items, score: score, alerts: alerts, odometerKm: odo, derived: d };
+}
+function healthBadgeClass(status) {
+  return status === 'overdue' ? 'badge garage-overdue'
+    : status === 'soon' ? 'badge garage-soon'
+    : status === 'na' || status === 'nodata' ? 'badge health-na' : 'badge garage-ok';
+}
+function vehicleHealthCardHtml(v) {
+  const h = vehicleHealth(v);
+  const d = h.derived;
+  const label = h.score == null ? 'Add details'
+    : h.alerts.some((i) => i.status === 'overdue') ? 'Needs attention'
+    : h.alerts.length ? 'Good, ' + h.alerts.length + ' item' + (h.alerts.length === 1 ? '' : 's') + ' due soon' : 'Good';
+  const val = (x) => x != null && x !== '' ? esc(String(x)) : '';
+  return '<div class="health-card" id="vehicleHealthCard">' +
+    '<h3>🩺 Vehicle Health</h3>' +
+    '<p class="hint">' + esc(vehicleIcon(v.type) + ' ' + v.name) +
+      (h.odometerKm != null ? ' · ' + Number(h.odometerKm).toLocaleString('en-IN') + ' km' : '') + '</p>' +
+    '<div class="health-hero"><div><span class="health-hero-label">OVERALL HEALTH</span>' +
+      '<strong>' + esc(label) + '</strong></div>' +
+      '<div class="health-score">' + (h.score == null ? '—' : h.score + '%') + '</div></div>' +
+    h.items.map((i) =>
+      '<div class="health-row health-' + i.status + '"><div class="vehicle-info">' +
+      '<strong>' + i.icon + ' ' + esc(i.title) + '</strong>' +
+      '<small>' + esc(i.sub) + '</small></div>' +
+      '<span class="' + healthBadgeClass(i.status) + '">' + esc(i.badge) + '</span></div>').join('') +
+    '<button type="button" id="healthUpdateBtn" class="gold-btn">Update Health Details</button>' +
+    '<form id="healthForm" class="hidden">' +
+      '<h3>Update Health Details</h3>' +
+      '<p class="hint">Current odometer is auto-filled from your last trip or charging entry. You can correct it.</p>' +
+      '<label>Current odometer (km, optional)<input type="number" id="healthOdometerKm" min="0" step="1" inputmode="numeric" value="' + val(h.odometerKm) + '"></label>' +
+      '<div class="grid2">' +
+        '<label>Next service (km)<input type="number" id="healthNextServiceKm" min="0" step="1" inputmode="numeric" placeholder="e.g. 22500" value="' + val(d.nextServiceKm) + '"></label>' +
+        '<label>Next service date<input type="date" id="healthNextServiceDate" value="' + val(d.nextServiceDate) + '"></label>' +
+      '</div>' +
+      '<label>Insurance expiry date<input type="date" id="healthInsuranceExpiry" value="' + val(d.insuranceExpiryDate) + '"></label>' +
+      '<div class="grid2">' +
+        '<label>Tyre rotation last (km)<input type="number" id="healthTyreLastKm" min="0" step="1" inputmode="numeric" value="' + val(d.tyreRotationLastKm) + '"></label>' +
+        '<label>Tyre rotation last date<input type="date" id="healthTyreLastDate" value="' + val(d.tyreRotationLastDate) + '"></label>' +
+      '</div>' +
+      '<label>Tyre rotation every (km)<input type="number" id="healthTyreIntervalKm" min="1" step="1" inputmode="numeric" value="' + val(d.tyreRotationIntervalKm || 10000) + '"></label>' +
+      '<div class="actions"><button type="submit" class="primary" id="healthSaveBtn">Save Health Details</button>' +
+      '<button type="button" id="healthCancelBtn" class="secondary">Cancel</button></div>' +
+      '<p id="healthMessage" class="message" role="status"></p>' +
+    '</form></div>';
+}
+function bindVehicleHealthCard(v) {
+  const btn = $('healthUpdateBtn'), form = $('healthForm');
+  if (!btn || !form) return;
+  btn.addEventListener('click', () => {
+    form.classList.toggle('hidden');
+    if (!form.classList.contains('hidden')) {
+      try { form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
+  });
+  const cancel = $('healthCancelBtn');
+  if (cancel) cancel.addEventListener('click', () => form.classList.add('hidden'));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const numOrNull = (id) => { const el = $(id); return !el || el.value === '' ? null : Number(el.value); };
+    const odo = numOrNull('healthOdometerKm');
+    const svcKm = numOrNull('healthNextServiceKm');
+    const tyreKm = numOrNull('healthTyreLastKm');
+    const interval = numOrNull('healthTyreIntervalKm');
+    const bad = [odo, svcKm, tyreKm].some((x) => x != null && (!isFinite(x) || x < 0)) ||
+      (interval != null && (!isFinite(interval) || interval <= 0));
+    if (bad) { $('healthMessage').textContent = 'Please enter valid km values (0 or more).'; return; }
+    const target = getVehicle(v.id);
+    if (!target) { $('healthMessage').textContent = 'Vehicle not found.'; return; }
+    if (odo != null) target.odometerKm = odo;
+    target.nextServiceKm = svcKm;
+    target.nextServiceDate = $('healthNextServiceDate').value || '';
+    target.insuranceExpiryDate = $('healthInsuranceExpiry').value || '';
+    target.tyreRotationLastKm = tyreKm;
+    target.tyreRotationLastDate = $('healthTyreLastDate').value || '';
+    target.tyreRotationIntervalKm = interval;
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    renderAll();
+    const msg = $('garageMessage');
+    if (msg) msg.textContent = ok ? 'Vehicle health details saved.' : SAVE_FAIL_MSG;
+  });
+}
+function renderVehicleHealthAlert() {
+  const el = $('homeHealthAlert');
+  if (!el) return;
+  ensureVehicles(settings);
+  const v = selectedVehicle();
+  if (!v) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const h = vehicleHealth(v);
+  if (!h.alerts.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const worst = h.alerts.some((i) => i.status === 'overdue');
+  el.classList.remove('hidden');
+  el.innerHTML = '<div class="health-alert-row"><div class="vehicle-info">' +
+    '<strong>' + (worst ? '🔴' : '🟡') + ' Vehicle Health — ' + esc(v.name) + '</strong>' +
+    '<small>' + h.alerts.map((i) => esc(i.title + ': ' + i.badge)).join(' · ') + '</small></div>' +
+    '<button type="button" id="homeHealthOpenBtn" class="secondary small">View</button></div>';
+  const btn = $('homeHealthOpenBtn');
+  if (btn) btn.addEventListener('click', () => { showScreen('garage'); openGarageVehicle(v.id); });
+}
+
 function openGarageVehicle(id) {
   garageVehicleId = id;
   garageTab = 'overview';
@@ -5149,8 +5387,9 @@ function renderGarage() {
     '<div><span>Documents</span><strong>' + docs.length + '</strong></div>' +
     '<div><span>Charging sessions</span><strong>' +
       sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id).length + '</strong></div>' +
-    '</div>' + (due ? '<p class="message">' + esc(due) + '</p>' :
+    '</div>' + vehicleHealthCardHtml(v) + (due ? '<p class="message">' + esc(due) + '</p>' :
       '<p class="hint">No upcoming due date yet. Add a Service or Insurance record with a next due date.</p>');
+  bindVehicleHealthCard(v);
   $('garageRecordsTotal').innerHTML = '<strong>Total expense: ' + fmtMoney(total) + '</strong>' +
     '<small> · ' + records.length + ' record' + (records.length === 1 ? '' : 's') + '</small>';
   $('garageRecordList').innerHTML = records.length ? records.map((r) =>

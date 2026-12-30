@@ -365,3 +365,24 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
   .battery-pill.is-charging .battery-pill-fill::after{animation:none!important}
   .battery-pill-fill{transition:none}
 }
+
+/* v3.42 Vehicle Health Card (existing dark teal/green/gold UI) */
+.health-card{margin-top:14px;min-width:0}
+.health-card h3{margin:0 0 4px}
+.health-hero{background:linear-gradient(135deg,#123c47,#0d2b38);border:1px solid var(--line);
+  border-radius:18px;padding:14px;margin:12px 0;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.health-hero-label{display:block;font-size:11px;letter-spacing:.14em;font-weight:800;color:#8fc9b8}
+.health-hero strong{display:block;font-size:17px;margin-top:4px;overflow-wrap:anywhere}
+.health-score{font-size:34px;font-weight:900;color:#7ef0c1;white-space:nowrap}
+.health-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card2);
+  border:1px solid var(--line);border-left:4px solid var(--green);border-radius:16px;padding:13px;margin:10px 0;min-width:0}
+.health-row .vehicle-info small{display:block;line-height:1.55}
+.health-row.health-soon{border-left-color:var(--gold2)}
+.health-row.health-overdue{border-left-color:#ff5a6e}
+.health-row.health-na,.health-row.health-nodata{border-left-color:#7a8b91}
+.health-na{background:#24343a;color:#cbd5d1}
+#healthUpdateBtn{margin-top:12px}
+#healthForm{border-top:1px solid var(--line);margin-top:14px;padding-top:4px}
+.home-health-alert{border-color:#8a6d1f;padding:14px 16px}
+.health-alert-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.health-alert-row .vehicle-info small{display:block;color:var(--gold);line-height:1.55;margin-top:3px}
