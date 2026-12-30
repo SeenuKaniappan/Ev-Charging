@@ -148,7 +148,15 @@
           <input type="number" id="liveLossPct" min="0" max="50" step="0.5" inputmode="decimal" value="5" placeholder="5">
         </label>
       </div>
-      <p class="hint">Still charging? Save with end fields blank. Home will show a <strong>live estimate</strong> that updates automatically every 1% (estimated, not a live car reading). Charger power is in More details below.</p>
+      <div class="grid2">
+        <label><span class="label-title">Car time to charge — hours</span><span class="label-sub"> optional, from car dashboard</span>
+          <input type="number" id="carTimeHours" min="0" max="72" step="1" inputmode="numeric" placeholder="7">
+        </label>
+        <label><span class="label-title">Car time to charge — minutes</span><span class="label-sub"> optional</span>
+          <input type="number" id="carTimeMinutes" min="0" max="59" step="1" inputmode="numeric" placeholder="30">
+        </label>
+      </div>
+      <p class="hint">Still charging? Save with end fields blank. Home will show a <strong>live estimate</strong> that updates automatically every 1% (estimated, not a live car reading). If your car dashboard shows “Time to charge” (example 7 hr 30 min), enter it above — the estimate will be <strong>calibrated from car dashboard</strong> and match the car. Otherwise charger power in More details below is used.</p>
       <div class="field-label">Location</div>
       <div class="chips location-chips" role="group" aria-label="Charging location">
         <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
@@ -760,7 +768,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.38</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.39</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

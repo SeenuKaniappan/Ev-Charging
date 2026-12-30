@@ -213,6 +213,12 @@ function sanitizeSessionRecord(raw) {
     liveEstimateOff: raw.liveEstimateOff === true,
     liveRateSnapshot: num(raw.liveRateSnapshot),
     liveLossPct: (raw.liveLossPct != null && isFinite(Number(raw.liveLossPct)) && Number(raw.liveLossPct) >= 0 && Number(raw.liveLossPct) <= 50) ? Number(raw.liveLossPct) : null,
+    // v3.39 car dashboard calibration. Old sessions/backups: all null.
+    carCalibSpeedPerHour: (num(raw.carCalibSpeedPerHour) > 0 && num(raw.carCalibSpeedPerHour) <= 200) ? num(raw.carCalibSpeedPerHour) : null,
+    carCalibRemainingMin: (num(raw.carCalibRemainingMin) > 0 && num(raw.carCalibRemainingMin) <= 4320) ? num(raw.carCalibRemainingMin) : null,
+    carCalibSoc: (raw.carCalibSoc != null && isFinite(Number(raw.carCalibSoc)) && Number(raw.carCalibSoc) >= 0 && Number(raw.carCalibSoc) <= 100) ? Number(raw.carCalibSoc) : null,
+    carCalibAt: num(raw.carCalibAt) || null,
+    carCalibTargetSoc: (num(raw.carCalibTargetSoc) > 0 && num(raw.carCalibTargetSoc) <= 100) ? num(raw.carCalibTargetSoc) : null,
     updatedAt: num(raw.updatedAt) || Date.now()
   };
 }
@@ -738,6 +744,8 @@ function readForm() {
     endSoc: numOrNull('endSoc'),
     targetSoc: $('targetSoc') ? numOrNull('targetSoc') : 100,
     liveLossPct: $('liveLossPct') ? numOrNull('liveLossPct') : null,
+    carTimeHours: $('carTimeHours') ? numOrNull('carTimeHours') : null,
+    carTimeMinutes: $('carTimeMinutes') ? numOrNull('carTimeMinutes') : null,
     location: $('location').value,
     provider: $('provider').value || null,
     providerOther: $('provider').value === 'Other' ? $('providerOther').value.trim() : '',
@@ -776,6 +784,16 @@ function validate(v) {
   if (v.endSoc != null && v.endSoc <= v.startSoc) return 'End battery % must be more than start battery %.';
   if (v.targetSoc != null && (!isFinite(v.targetSoc) || v.targetSoc <= v.startSoc || v.targetSoc > 100)) return 'Target battery % must be more than start battery % and up to 100.';
   if (v.liveLossPct != null && (!isFinite(v.liveLossPct) || v.liveLossPct < 0 || v.liveLossPct > 50)) return 'Live estimate charging loss must be between 0% and 50%.';
+  if (v.carTimeHours != null || v.carTimeMinutes != null) {
+    const ch = v.carTimeHours == null ? 0 : v.carTimeHours;
+    const cm = v.carTimeMinutes == null ? 0 : v.carTimeMinutes;
+    if (!isFinite(ch) || !isFinite(cm) || ch < 0 || ch > 72 || cm < 0 || cm > 59 ||
+        !Number.isInteger(ch) || !Number.isInteger(cm) || (ch * 60 + cm) <= 0) {
+      return 'Car time to charge must be more than 0, hours 0 to 72 and minutes 0 to 59, or leave both blank.';
+    }
+    const ct = v.targetSoc != null && isFinite(v.targetSoc) ? v.targetSoc : 100;
+    if (!(ct > v.startSoc)) return 'Target battery % must be more than start battery % for car time to charge calibration.';
+  }
   if (v.endSoc == null && v.date === todayLocalStr() && v.startTime > localTimeStr()) return 'Start time is in the future. Please check the start time for a live charging session.';
   const formVehicle = getVehicle(v.vehicleId) || selectedVehicle();
   if (!formVehicle || !isFinite(Number(formVehicle.batteryKwh)) || Number(formVehicle.batteryKwh) <= 0) return 'Battery capacity for the selected vehicle must be more than 0 kWh.';
@@ -812,6 +830,23 @@ function buildSession(v, existing) {
   const lossPct = existing && existing.chargingLossPct != null && isFinite(Number(existing.chargingLossPct))
     ? Number(existing.chargingLossPct)
     : (legacy ? 0 : lossPctFor(v.location, v.chargeType, null));
+  // v3.39 calibration from car dashboard "Time to charge" at session start.
+  const carRemainMin = (v.carTimeHours != null || v.carTimeMinutes != null)
+    ? ((v.carTimeHours || 0) * 60 + (v.carTimeMinutes || 0)) : null;
+  const calibTarget = (v.targetSoc != null && isFinite(Number(v.targetSoc)) && Number(v.targetSoc) > v.startSoc && Number(v.targetSoc) <= 100)
+    ? Number(v.targetSoc) : 100;
+  const sameCalib = !!(existing && carRemainMin != null &&
+    Number(existing.carCalibRemainingMin) === carRemainMin &&
+    existing.startSoc === v.startSoc && existing.date === v.date && existing.startTime === v.startTime &&
+    Number(existing.carCalibTargetSoc || calibTarget) === calibTarget && existing.carCalibSpeedPerHour > 0);
+  const calib = carRemainMin == null || !(carRemainMin > 0) ? null : (sameCalib ? {
+      speed: Number(existing.carCalibSpeedPerHour), remainMin: carRemainMin,
+      soc: existing.carCalibSoc != null ? Number(existing.carCalibSoc) : v.startSoc,
+      at: existing.carCalibAt || Date.parse(v.date + 'T' + v.startTime + ':00'), target: calibTarget
+    } : {
+      speed: (calibTarget - v.startSoc) / (carRemainMin / 60), remainMin: carRemainMin,
+      soc: v.startSoc, at: Date.parse(v.date + 'T' + v.startTime + ':00'), target: calibTarget
+    });
   const calc = finished ? calculate(v.startSoc, v.endSoc, v.location, tariffUsed,
     v.unitsOverride, v.totalCostOverride,
     { batteryKwh: capacity, lossPct: lossPct, chargeType: v.chargeType }) : null;
@@ -852,11 +887,18 @@ function buildSession(v, existing) {
     longitude: v.longitude != null ? v.longitude : null,
     targetSoc: (v.targetSoc != null && isFinite(Number(v.targetSoc)) && Number(v.targetSoc) > v.startSoc && Number(v.targetSoc) <= 100)
       ? Number(v.targetSoc) : (existing && existing.targetSoc ? existing.targetSoc : 100),
-    liveAnchorSoc: (existing && existing.liveAnchorSoc != null && existing.startSoc === v.startSoc &&
-      existing.date === v.date && existing.startTime === v.startTime) ? existing.liveAnchorSoc : v.startSoc,
-    liveAnchorAt: (existing && existing.liveAnchorAt && existing.startSoc === v.startSoc &&
-      existing.date === v.date && existing.startTime === v.startTime)
-      ? existing.liveAnchorAt : Date.parse(v.date + 'T' + v.startTime + ':00'),
+    liveAnchorSoc: calib && !sameCalib ? calib.soc
+      : ((existing && existing.liveAnchorSoc != null && existing.startSoc === v.startSoc &&
+        existing.date === v.date && existing.startTime === v.startTime) ? existing.liveAnchorSoc : v.startSoc),
+    liveAnchorAt: calib && !sameCalib ? calib.at
+      : ((existing && existing.liveAnchorAt && existing.startSoc === v.startSoc &&
+        existing.date === v.date && existing.startTime === v.startTime)
+        ? existing.liveAnchorAt : Date.parse(v.date + 'T' + v.startTime + ':00')),
+    carCalibSpeedPerHour: calib ? calib.speed : null,
+    carCalibRemainingMin: calib ? calib.remainMin : null,
+    carCalibSoc: calib ? calib.soc : null,
+    carCalibAt: calib ? calib.at : null,
+    carCalibTargetSoc: calib ? calib.target : null,
     liveEstimateOff: !!(existing && existing.liveEstimateOff),
     liveRateSnapshot: (existing && existing.liveRateSnapshot != null && existing.location === v.location)
       ? existing.liveRateSnapshot : tariffFor(v.location),
@@ -893,7 +935,24 @@ function updatePreview() {
   const box = $('preview');
   if (v.startSoc == null || v.endSoc == null || !isFinite(v.startSoc) || !isFinite(v.endSoc)) {
     let liveTxt = 'Still charging? Save with start details only, then finish it later.';
-    if (v.startSoc != null && isFinite(v.startSoc) && v.chargerPowerKw > 0) {
+    const carRemainMin0 = (v.carTimeHours != null || v.carTimeMinutes != null)
+      ? ((v.carTimeHours || 0) * 60 + (v.carTimeMinutes || 0)) : null;
+    if (v.startSoc != null && isFinite(v.startSoc) && carRemainMin0 > 0) {
+      const pvC = getVehicle(v.vehicleId) || selectedVehicle();
+      const capC = pvC && Number(pvC.batteryKwh) > 0 ? Number(pvC.batteryKwh) : Number(settings.batteryKwh);
+      const lossC = v.liveLossPct != null && isFinite(Number(v.liveLossPct)) ? Number(v.liveLossPct) : Number(settings.liveLossPct != null ? settings.liveLossPct : 5);
+      const targetC = v.targetSoc != null && v.targetSoc > v.startSoc ? v.targetSoc : 100;
+      if (capC > 0 && targetC > v.startSoc) {
+        const speedC = (targetC - v.startSoc) / (carRemainMin0 / 60);
+        const unitsC = ((targetC - v.startSoc) / 100 * capC) / (1 - lossC / 100);
+        liveTxt = '⚡ Live estimate ON — calibrated from car dashboard: ' + fmtNum(Math.round(speedC * 100) / 100) + '% per hour · ' +
+          v.startSoc + '% → ' + targetC + '% in ' + fmtDuration(carRemainMin0) +
+          ' · ' + fmtNum(unitsC) + ' units · ' + fmtMoney(unitsC * tariffFor(v.location)) +
+          ' estimated. Home % will update automatically every 1%, matching car time to charge.';
+      } else {
+        liveTxt = 'Car time to charge calibration needs target % more than start %.';
+      }
+    } else if (v.startSoc != null && isFinite(v.startSoc) && v.chargerPowerKw > 0) {
       const pv0 = getVehicle(v.vehicleId) || selectedVehicle();
       const cap0 = pv0 && Number(pv0.batteryKwh) > 0 ? Number(pv0.batteryKwh) : Number(settings.batteryKwh);
       const loss0 = v.liveLossPct != null && isFinite(Number(v.liveLossPct)) ? Number(v.liveLossPct) : (v.chargeType === 'DC' ? lossPctFor(v.location, v.chargeType, null) : Number(settings.liveLossPct != null ? settings.liveLossPct : 5));
@@ -908,7 +967,7 @@ function updatePreview() {
           ' estimated. Home % will update automatically every 1%.';
       }
     } else if (v.startSoc != null && isFinite(v.startSoc)) {
-      liveTxt += ' Choose charger power in More details to turn on the live estimate % on Home.';
+      liveTxt += ' Enter car time to charge from dashboard, or choose charger power in More details, to turn on the live estimate % on Home.';
     }
     box.textContent = liveTxt + odometerWarning(v);
     return;
@@ -1665,6 +1724,8 @@ function resetForm() {
   $('endSoc').disabled = false;
   if ($('targetSoc')) $('targetSoc').value = 100;
   if ($('liveLossPct')) $('liveLossPct').value = settings.liveLossPct != null ? settings.liveLossPct : 5;
+  if ($('carTimeHours')) $('carTimeHours').value = '';
+  if ($('carTimeMinutes')) $('carTimeMinutes').value = '';
   providerTouched = false;
   chargeTypeTouched = false;
   pickedLat = null;
@@ -1723,6 +1784,8 @@ function startEdit(id) {
   $('endSoc').value = s.endSoc == null ? '' : s.endSoc;
   if ($('targetSoc')) $('targetSoc').value = s.targetSoc != null ? s.targetSoc : 100;
   if ($('liveLossPct')) $('liveLossPct').value = s.liveLossPct != null ? s.liveLossPct : (settings.liveLossPct != null ? settings.liveLossPct : 5);
+  if ($('carTimeHours')) $('carTimeHours').value = s.carCalibRemainingMin > 0 ? Math.floor(s.carCalibRemainingMin / 60) : '';
+  if ($('carTimeMinutes')) $('carTimeMinutes').value = s.carCalibRemainingMin > 0 ? Math.round(s.carCalibRemainingMin % 60) : '';
   $('location').value = s.location;
   providerTouched = true;
   chargeTypeTouched = true;
@@ -1777,7 +1840,7 @@ function ensureAddDefaults() {
   if (!$('startTime').value || !isValidTimeStr($('startTime').value)) $('startTime').value = localTimeStr(d);
 }
 function clearFieldErrors() {
-  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride', 'chargerPowerCustom'].forEach((id) => {
+  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride', 'chargerPowerCustom', 'carTimeHours', 'carTimeMinutes', 'targetSoc', 'liveLossPct'].forEach((id) => {
     const el = $(id);
     if (el) { el.classList.remove('field-error'); el.removeAttribute('aria-invalid'); }
   });
@@ -1796,6 +1859,7 @@ function showFormError(err, fieldIdOverride) {
       : /date/i.test(err) ? 'date'
       : /start time/i.test(err) ? 'startTime'
       : /end time/i.test(err) ? 'endTime'
+      : /car time to charge/i.test(err) ? 'carTimeHours'
       : /live estimate charging loss/i.test(err) ? 'liveLossPct'
       : /target battery/i.test(err) ? 'targetSoc'
       : /end battery/i.test(err) ? 'endSoc'
@@ -1882,7 +1946,7 @@ $('sessionForm').addEventListener('submit', (e) => {
   }
 });
 $('cancelEditBtn').addEventListener('click', cancelEdit);
-['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'targetSoc', 'liveLossPct', 'location', 'provider', 'odometerKm',
+['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'targetSoc', 'liveLossPct', 'carTimeHours', 'carTimeMinutes', 'location', 'provider', 'odometerKm',
  'unitsOverride', 'totalCostOverride'].forEach((id) => {
   $(id).addEventListener('input', updatePreview);
   $(id).addEventListener('change', updatePreview);
@@ -3221,7 +3285,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.38';
+const APP_VERSION = '3.39';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5549,7 +5613,7 @@ if ($('exportTripsBtn')) $('exportTripsBtn').addEventListener('click', async () 
 });
 try { renderTrips(); } catch (e) {}
 
-// ---- Live charging estimate (v3.38) ----
+// ---- Live charging estimate (v3.38, car calibration v3.39) ----
 // Estimated battery % while charging, from start time/% + charger power.
 // The app cannot read live car battery; this is a calculation that updates
 // automatically, visible % changing every 1%. Anchor = last known actual %
@@ -5580,14 +5644,22 @@ function liveEstimate(s, nowMs) {
     ? Number(s.liveAnchorSoc) : Number(s.startSoc);
   const anchorMs = s.liveAnchorAt && isFinite(Number(s.liveAnchorAt)) ? Number(s.liveAnchorAt) : startMs;
   const kw = s.chargerPowerKw != null && Number(s.chargerPowerKw) > 0 ? Number(s.chargerPowerKw) : null;
+  const calibSpeed = s.carCalibSpeedPerHour != null && Number(s.carCalibSpeedPerHour) > 0
+    ? Number(s.carCalibSpeedPerHour) : null;
   const base = { target: target, vehicle: vehicle, capacity: capacity, lossPct: lossPct,
     rate: rate, startMs: startMs, anchorSoc: anchorSoc, anchorMs: anchorMs, kw: kw,
+    calibrated: !!calibSpeed, calibSpeedPerHour: calibSpeed,
+    calibRemainingMin: s.carCalibRemainingMin > 0 ? Number(s.carCalibRemainingMin) : null,
+    calibSoc: s.carCalibSoc != null ? Number(s.carCalibSoc) : null,
+    calibAt: s.carCalibAt || null,
     off: s.liveEstimateOff === true };
   if (base.off) return Object.assign(base, { ok: false, reason: 'off' });
-  if (!kw) return Object.assign(base, { ok: false, reason: 'power' });
+  if (!kw && !calibSpeed) return Object.assign(base, { ok: false, reason: 'power' });
   if (!(capacity > 0)) return Object.assign(base, { ok: false, reason: 'capacity' });
   if (!isFinite(startMs) || !isFinite(anchorMs)) return Object.assign(base, { ok: false, reason: 'time' });
-  const speedPerHour = kw * (1 - lossPct / 100) / capacity * 100;
+  // Calibrated speed (from car dashboard time to charge) wins over the
+  // charger-kW formula. Correct % changes anchor only, speed stays.
+  const speedPerHour = calibSpeed || (kw * (1 - lossPct / 100) / capacity * 100);
   if (!(speedPerHour > 0)) return Object.assign(base, { ok: false, reason: 'power' });
   const elapsedFromAnchorH = Math.max(0, (nowMs - anchorMs) / 3600000);
   const rawSoc = anchorSoc + elapsedFromAnchorH * speedPerHour;
@@ -5595,17 +5667,29 @@ function liveEstimate(s, nowMs) {
   const reached = rawSoc >= target;
   const finishMs = anchorMs + ((target - anchorSoc) / speedPerHour) * 3600000;
   const remainingMin = reached ? 0 : Math.max(0, Math.round((finishMs - nowMs) / 60000));
-  // Electricity from the wall = charger kW x hours charging (capped at finish).
-  const chargeEndMs = Math.min(nowMs, finishMs);
-  const unitsSoFar = kw * Math.max(0, (chargeEndMs - startMs) / 3600000);
   const totalHours = (target - Number(s.startSoc)) / speedPerHour;
-  // If user corrected anchor, total is units already used + remaining wall units.
-  const totalUnits = reached ? unitsSoFar
-    : unitsSoFar + kw * Math.max(0, (finishMs - nowMs) / 3600000);
+  let unitsSoFar, totalUnits;
+  if (calibSpeed) {
+    // Units from battery energy added / (1-loss). Using charger nameplate
+    // kW x calibrated duration would overstate when car charges slower.
+    const battSoFar = Math.max(0, Math.min(soc, target) - Number(s.startSoc)) / 100 * capacity;
+    const battTotal = Math.max(0, target - Number(s.startSoc)) / 100 * capacity;
+    unitsSoFar = battSoFar / (1 - lossPct / 100);
+    totalUnits = battTotal / (1 - lossPct / 100);
+  } else {
+    // Electricity from the wall = charger kW x hours charging (capped).
+    const chargeEndMs = Math.min(nowMs, finishMs);
+    unitsSoFar = kw * Math.max(0, (chargeEndMs - startMs) / 3600000);
+    totalUnits = reached ? unitsSoFar
+      : unitsSoFar + kw * Math.max(0, (finishMs - nowMs) / 3600000);
+  }
+  const effectiveKw = speedPerHour / 100 * capacity;
+  const impliedInputKw = effectiveKw / (1 - lossPct / 100);
   return Object.assign(base, { ok: true, speedPerHour: speedPerHour, soc: soc,
     displaySoc: Math.round(soc), reached: reached, finishMs: finishMs,
     remainingMin: remainingMin, unitsSoFar: unitsSoFar, totalUnits: totalUnits,
     costSoFar: unitsSoFar * rate, totalCost: totalUnits * rate,
+    effectiveKw: effectiveKw, impliedInputKw: impliedInputKw,
     totalHoursFromStart: totalHours, future: nowMs < startMs });
 }
 function liveEstimateForVehicle(vehicleId, nowMs) {
@@ -5639,14 +5723,25 @@ function renderLiveCharge() {
     const est = liveEstimate(s);
     const name = esc(s.vehicleNameSnapshot || (est.vehicle ? est.vehicle.name : 'Vehicle'));
     const msg = (typeof liveChargeMessages !== 'undefined' && liveChargeMessages[s.id]) || '';
+    const calibControls =
+      '<div class="grid2">' +
+      '<label>Car time to charge — hours<input type="number" min="0" max="72" step="1" inputmode="numeric" placeholder="7" data-live-input="carh-' + esc(s.id) + '"></label>' +
+      '<label>Car time to charge — minutes<input type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="30" data-live-input="carm-' + esc(s.id) + '"></label></div>' +
+      '<p class="live-meta"><small>From car dashboard now, with actual % above. Example: car shows 7 hr 30 min → enter 7 and 30.</small></p>' +
+      '<div class="actions live-actions">' +
+      '<button type="button" class="secondary" data-live-calibrate="' + esc(s.id) + '">Calibrate from car dashboard</button>' +
+      (est.calibrated ? '<button type="button" class="secondary" data-live-clear-calib="' + esc(s.id) + '">Clear calibration</button>' : '') +
+      '</div>';
     let body = '';
     if (!est.ok && est.reason === 'off') {
       body = '<p class="live-meta">Live estimate is OFF for this session. Your charging entry is still saved below.</p>' +
         '<div class="actions"><button type="button" class="secondary" data-live-resume="' + esc(s.id) + '">Resume live estimate</button></div>';
     } else if (!est.ok && est.reason === 'power') {
-      body = '<p class="live-meta">Charger power is not set, so live estimate % cannot calculate. Enter charger power (kW), e.g. 3.3 for home slow charging.</p>' +
-        '<div class="grid2"><label>Charger power (kW)<input type="number" min="0" step="0.1" inputmode="decimal" placeholder="3.3" data-live-input="power-' + esc(s.id) + '"></label></div>' +
-        '<div class="actions"><button type="button" class="primary" data-live-power="' + esc(s.id) + '">Turn on live estimate</button></div>';
+      body = '<p class="live-meta">Charger power is not set. Enter charger power (kW), e.g. 3.3, <strong>or</strong> calibrate from car dashboard time to charge below.</p>' +
+        '<div class="grid2"><label>Charger power (kW)<input type="number" min="0" step="0.1" inputmode="decimal" placeholder="3.3" data-live-input="power-' + esc(s.id) + '"></label>' +
+        '<label>Actual battery % (from car)<input type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="' + s.startSoc + '" data-live-input="correct-' + esc(s.id) + '"></label></div>' +
+        '<div class="actions"><button type="button" class="primary" data-live-power="' + esc(s.id) + '">Turn on live estimate</button></div>' +
+        calibControls;
     } else if (!est.ok) {
       body = '<p class="live-meta">Live estimate cannot calculate yet. Please check vehicle battery capacity in My Garage / Settings, then edit this charging entry.</p>';
     } else {
@@ -5663,13 +5758,20 @@ function renderLiveCharge() {
             : '<p class="live-meta">Target ' + est.target + '% · about <strong>' + fmtDuration(est.remainingMin) +
               '</strong> left · full by about <strong>' + fmtClockMs(est.finishMs) + '</strong></p>') +
         '<p class="live-meta">Started ' + fmtDate(s.date) + ', ' + fmtTime(s.startTime) + ' at ' + s.startSoc + '% · ' +
-          fmtNum(est.kw) + ' kW charger · ' + fmtNum(Math.round(est.speedPerHour * 10) / 10) + '% per hour' +
+          (est.calibrated
+            ? '<strong>Calibrated from car dashboard</strong> · ' + fmtNum(Math.round(est.speedPerHour * 100) / 100) + '% per hour · about ' +
+              fmtNum(Math.round(est.impliedInputKw * 100) / 100) + ' kW input (' + fmtNum(Math.round(est.effectiveKw * 100) / 100) + ' kW into battery)'
+            : fmtNum(est.kw) + ' kW charger · ' + fmtNum(Math.round(est.speedPerHour * 10) / 10) + '% per hour') +
           (rangeKm != null ? ' · range about ' + rangeKm + ' km' : '') + '<br>' +
           'Units so far <strong>' + fmtNum(est.unitsSoFar) + ' units</strong> · cost so far <strong>' + fmtMoney(est.costSoFar) + '</strong><br>' +
           'Total to ' + est.target + '%: <strong>' + fmtNum(est.totalUnits) + ' units</strong> · <strong>' + fmtMoney(est.totalCost) + '</strong> estimated' +
           ' (' + fmtMoney(est.rate) + '/unit, ' + fmtNum(est.lossPct) + '% loss)<br>' +
-          '<small>Estimated from time + charger power. The app cannot read live car battery directly.</small></p>' +
+          '<small>' + (est.calibrated
+            ? 'Speed calibrated from car dashboard time to charge. Units from battery energy added + loss.'
+            : 'Estimated from time + charger power. If car dashboard time differs, calibrate below.') +
+          ' The app cannot read live car battery directly.</small></p>' +
         '<div class="grid2"><label>Correct actual % (from car)<input type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="' + est.displaySoc + '" data-live-input="correct-' + esc(s.id) + '"></label></div>' +
+        calibControls +
         '<div class="actions live-actions">' +
         '<button type="button" class="secondary" data-live-correct="' + esc(s.id) + '">Correct %</button>' +
         '<button type="button" class="primary" data-live-finish="' + esc(s.id) + '">Finish charging</button>' +
@@ -5696,8 +5798,59 @@ function renderLiveCharge() {
     }
     s.liveAnchorSoc = v; s.liveAnchorAt = Date.now(); s.updatedAt = Date.now();
     const ok = saveAllOrWarn(); scheduleDriveAutoSync();
-    liveChargeMessages[id] = ok ? '✅ Corrected to actual ' + v + '%. Estimate will continue from here.'
+    liveChargeMessages[id] = ok ? '✅ Corrected to actual ' + v + '%. Estimate will continue from here' + (s.carCalibSpeedPerHour > 0 ? ' at calibrated car speed.' : '.')
       : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+  }));
+  card.querySelectorAll('[data-live-calibrate]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-calibrate'); const s = findSession(id); if (!s) return;
+    const getIn = (k) => card.querySelector('[data-live-input="' + k + '-' + CSS.escape(String(id)) + '"]');
+    const hEl = getIn('carh'), mEl = getIn('carm'), cEl = getIn('correct');
+    const h = hEl && hEl.value !== '' ? Number(hEl.value) : null;
+    const m = mEl && mEl.value !== '' ? Number(mEl.value) : null;
+    const actual = cEl && cEl.value !== '' ? Number(cEl.value) : null;
+    const remainMin = (h == null && m == null) ? null : ((h || 0) * 60 + (m || 0));
+    const target = (s.targetSoc != null && Number(s.targetSoc) > s.startSoc && Number(s.targetSoc) <= 100)
+      ? Number(s.targetSoc) : 100;
+    if (actual == null || !isFinite(actual) || actual < 0 || actual > 100) {
+      liveChargeMessages[id] = 'Enter actual battery % from car now, plus car time to charge, then tap Calibrate.';
+      renderLiveCharge(); return;
+    }
+    if (remainMin == null || !isFinite(remainMin) || remainMin <= 0 || remainMin > 4320 ||
+        (h != null && (!Number.isInteger(h) || h < 0 || h > 72)) ||
+        (m != null && (!Number.isInteger(m) || m < 0 || m > 59))) {
+      liveChargeMessages[id] = 'Enter car time to charge from dashboard: hours 0 to 72, minutes 0 to 59, total more than 0.';
+      renderLiveCharge(); return;
+    }
+    if (!(target > actual)) {
+      liveChargeMessages[id] = 'Target ' + target + '% must be more than actual ' + actual + '% to calibrate. Check target in Edit.';
+      renderLiveCharge(); return;
+    }
+    const nowMs = Date.now();
+    s.carCalibSpeedPerHour = (target - actual) / (remainMin / 60);
+    s.carCalibRemainingMin = remainMin;
+    s.carCalibSoc = actual;
+    s.carCalibAt = nowMs;
+    s.carCalibTargetSoc = target;
+    s.liveAnchorSoc = actual;
+    s.liveAnchorAt = nowMs;
+    s.liveEstimateOff = false;
+    s.updatedAt = nowMs;
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok
+      ? '✅ Calibrated from car dashboard: ' + actual + '% → ' + target + '% in ' + fmtDuration(remainMin) +
+        ' (' + fmtNum(Math.round(s.carCalibSpeedPerHour * 100) / 100) + '% per hour). Home % will match car time.'
+      : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+  }));
+  card.querySelectorAll('[data-live-clear-calib]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-clear-calib'); const s = findSession(id); if (!s) return;
+    if (!confirm('Clear car dashboard calibration? Estimate will go back to charger power calculation. Your charging entry will not be deleted.')) return;
+    s.carCalibSpeedPerHour = null; s.carCalibRemainingMin = null;
+    s.carCalibSoc = null; s.carCalibAt = null; s.carCalibTargetSoc = null;
+    s.updatedAt = Date.now();
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok ? 'Calibration cleared. Estimate now uses charger power.' : SAVE_FAIL_MSG;
     renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
   }));
   card.querySelectorAll('[data-live-power]').forEach((btn) => btn.addEventListener('click', () => {
