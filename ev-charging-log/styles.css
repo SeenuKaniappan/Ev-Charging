@@ -348,3 +348,19 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 @media (prefers-reduced-motion: reduce){
   .battery-pill-bolt{animation:none!important}
 }
+
+/* v3.38 live charging estimate */
+.live-charge-card{border-color:#10b981}
+.live-session{margin-top:10px}
+.live-soc-row{display:flex;align-items:center;gap:14px;margin:6px 0}
+.live-soc{font-size:44px;font-weight:900;line-height:1;color:#10b981}
+.live-soc-label{font-weight:800;color:var(--text)}
+.live-soc-label small{color:var(--muted);font-weight:600}
+.live-bar{height:14px;border-radius:999px;background:var(--card2);border:1px solid var(--line);overflow:hidden;margin:8px 0}
+.live-fill{height:100%;background:linear-gradient(90deg,#10b981,#f7b731);border-radius:999px;transition:width .6s ease}
+.live-meta{color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
+.live-meta strong{color:var(--text)}
+.live-reached{font-weight:900;color:#10b981;line-height:1.6}
+.live-actions{flex-wrap:wrap}
+.live-actions button{min-height:48px}
+@media (prefers-reduced-motion: reduce){.live-fill{transition:none!important}}

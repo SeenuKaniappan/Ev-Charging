@@ -66,6 +66,7 @@
   <section id="batteryPillDetail" class="card battery-pill-detail hidden" aria-live="polite"></section>
   <p id="homeMessage" class="message home-message hidden" role="status"></p>
   <section id="lowBatteryCard" class="card low-battery-card hidden" aria-live="polite"></section>
+  <section id="liveChargeCard" class="card live-charge-card hidden" aria-live="polite"></section>
   <section id="reminderCard" class="card reminder-card hidden" aria-live="polite"></section>
   <section id="finishPanel" class="card finish hidden" aria-live="polite"></section>
   <div id="homeVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter by vehicle"></div>
@@ -139,6 +140,15 @@
         </label>
       </div>
       <p class="hint">End time and end battery level (%) are optional — add them later if still charging.</p>
+      <div class="grid2">
+        <label><span class="label-title">Target battery level (%)</span><span class="label-sub"> live estimate, default 100</span>
+          <input type="number" id="targetSoc" min="1" max="100" step="1" inputmode="numeric" value="100" placeholder="100">
+        </label>
+        <label><span class="label-title">Live estimate charging loss (%)</span><span class="label-sub"> default 5</span>
+          <input type="number" id="liveLossPct" min="0" max="50" step="0.5" inputmode="decimal" value="5" placeholder="5">
+        </label>
+      </div>
+      <p class="hint">Still charging? Save with end fields blank. Home will show a <strong>live estimate</strong> that updates automatically every 1% (estimated, not a live car reading). Charger power is in More details below.</p>
       <div class="field-label">Location</div>
       <div class="chips location-chips" role="group" aria-label="Charging location">
         <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
@@ -639,6 +649,10 @@
         </label>
       </div>
       <p class="hint">Electricity used is estimated as battery energy added + this loss, unless you enter actual bill/meter units in a charging entry; estimated values are labelled estimated. Default: AC 10%, DC 5%.</p>
+      <label>Live estimate charging loss — AC / home (%)
+        <input type="number" id="liveLossSettingPct" min="0" max="50" step="0.5" inputmode="decimal" value="5">
+      </label>
+      <p class="hint">Used only for the live charging estimate % on Home. Default 5%. You can also change it per charging session in Add Charging. Old saved entries are not changed.</p>
       <div class="grid2">
         <label>Petrol price (₹/litre)
           <input type="number" id="petrolPriceInr" min="0" step="0.5" inputmode="decimal" required>
@@ -746,7 +760,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.37</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.38</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>

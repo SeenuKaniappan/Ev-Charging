@@ -21,7 +21,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0 };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, liveLossPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0 };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -207,6 +207,12 @@ function sanitizeSessionRecord(raw) {
     totalCostOverride: num(raw.totalCostOverride),
     latitude: latOk != null && lngOk != null ? latOk : null,
     longitude: latOk != null && lngOk != null ? lngOk : null,
+    targetSoc: (num(raw.targetSoc) > startSoc && num(raw.targetSoc) <= 100) ? num(raw.targetSoc) : 100,
+    liveAnchorSoc: (raw.liveAnchorSoc != null && isFinite(Number(raw.liveAnchorSoc)) && Number(raw.liveAnchorSoc) >= 0 && Number(raw.liveAnchorSoc) <= 100) ? Number(raw.liveAnchorSoc) : null,
+    liveAnchorAt: num(raw.liveAnchorAt) || null,
+    liveEstimateOff: raw.liveEstimateOff === true,
+    liveRateSnapshot: num(raw.liveRateSnapshot),
+    liveLossPct: (raw.liveLossPct != null && isFinite(Number(raw.liveLossPct)) && Number(raw.liveLossPct) >= 0 && Number(raw.liveLossPct) <= 50) ? Number(raw.liveLossPct) : null,
     updatedAt: num(raw.updatedAt) || Date.now()
   };
 }
@@ -326,6 +332,7 @@ function sanitizeSettingsRecord(raw) {
   out.chargerKw = nonNeg(src.chargerKw, DEFAULT_SETTINGS.chargerKw);
   out.chargingLossAcPct = Math.min(50, nonNeg(src.chargingLossAcPct, DEFAULT_SETTINGS.chargingLossAcPct));
   out.chargingLossDcPct = Math.min(50, nonNeg(src.chargingLossDcPct, DEFAULT_SETTINGS.chargingLossDcPct));
+  out.liveLossPct = Math.min(50, nonNeg(src.liveLossPct, 5));
   out.petrolPriceInr = pos(src.petrolPriceInr, DEFAULT_SETTINGS.petrolPriceInr);
   // v3.17 migration: legacy petrolMileageKmL was the (car) comparison mileage.
   out.petrolCarMileageKmL = pos(src.petrolCarMileageKmL,
@@ -729,6 +736,8 @@ function readForm() {
     endTime: $('endTime').value || null,
     startSoc: numOrNull('startSoc'),
     endSoc: numOrNull('endSoc'),
+    targetSoc: $('targetSoc') ? numOrNull('targetSoc') : 100,
+    liveLossPct: $('liveLossPct') ? numOrNull('liveLossPct') : null,
     location: $('location').value,
     provider: $('provider').value || null,
     providerOther: $('provider').value === 'Other' ? $('providerOther').value.trim() : '',
@@ -765,6 +774,9 @@ function validate(v) {
   }
   if (v.endSoc != null && (!isFinite(v.endSoc) || v.endSoc < 0 || v.endSoc > 100)) return 'End battery % must be a number between 0 and 100.';
   if (v.endSoc != null && v.endSoc <= v.startSoc) return 'End battery % must be more than start battery %.';
+  if (v.targetSoc != null && (!isFinite(v.targetSoc) || v.targetSoc <= v.startSoc || v.targetSoc > 100)) return 'Target battery % must be more than start battery % and up to 100.';
+  if (v.liveLossPct != null && (!isFinite(v.liveLossPct) || v.liveLossPct < 0 || v.liveLossPct > 50)) return 'Live estimate charging loss must be between 0% and 50%.';
+  if (v.endSoc == null && v.date === todayLocalStr() && v.startTime > localTimeStr()) return 'Start time is in the future. Please check the start time for a live charging session.';
   const formVehicle = getVehicle(v.vehicleId) || selectedVehicle();
   if (!formVehicle || !isFinite(Number(formVehicle.batteryKwh)) || Number(formVehicle.batteryKwh) <= 0) return 'Battery capacity for the selected vehicle must be more than 0 kWh.';
   const tariff = tariffFor(v.location);
@@ -838,6 +850,21 @@ function buildSession(v, existing) {
     totalCostOverride: v.totalCostOverride != null ? v.totalCostOverride : null,
     latitude: v.latitude != null ? v.latitude : null,
     longitude: v.longitude != null ? v.longitude : null,
+    targetSoc: (v.targetSoc != null && isFinite(Number(v.targetSoc)) && Number(v.targetSoc) > v.startSoc && Number(v.targetSoc) <= 100)
+      ? Number(v.targetSoc) : (existing && existing.targetSoc ? existing.targetSoc : 100),
+    liveAnchorSoc: (existing && existing.liveAnchorSoc != null && existing.startSoc === v.startSoc &&
+      existing.date === v.date && existing.startTime === v.startTime) ? existing.liveAnchorSoc : v.startSoc,
+    liveAnchorAt: (existing && existing.liveAnchorAt && existing.startSoc === v.startSoc &&
+      existing.date === v.date && existing.startTime === v.startTime)
+      ? existing.liveAnchorAt : Date.parse(v.date + 'T' + v.startTime + ':00'),
+    liveEstimateOff: !!(existing && existing.liveEstimateOff),
+    liveRateSnapshot: (existing && existing.liveRateSnapshot != null && existing.location === v.location)
+      ? existing.liveRateSnapshot : tariffFor(v.location),
+    liveLossPct: (v.liveLossPct != null && isFinite(Number(v.liveLossPct)) && Number(v.liveLossPct) >= 0 && Number(v.liveLossPct) <= 50)
+      ? Number(v.liveLossPct)
+      : (existing && existing.liveLossPct != null ? existing.liveLossPct
+        : (v.chargeType === 'DC' ? Number(settings.chargingLossDcPct != null ? settings.chargingLossDcPct : 5)
+          : Number(settings.liveLossPct != null ? settings.liveLossPct : 5))),
     updatedAt: Date.now()
   };
 }
@@ -865,7 +892,25 @@ function updatePreview() {
   const v = readForm();
   const box = $('preview');
   if (v.startSoc == null || v.endSoc == null || !isFinite(v.startSoc) || !isFinite(v.endSoc)) {
-    box.textContent = 'Still charging? Save with start details only, then finish it later.' + odometerWarning(v);
+    let liveTxt = 'Still charging? Save with start details only, then finish it later.';
+    if (v.startSoc != null && isFinite(v.startSoc) && v.chargerPowerKw > 0) {
+      const pv0 = getVehicle(v.vehicleId) || selectedVehicle();
+      const cap0 = pv0 && Number(pv0.batteryKwh) > 0 ? Number(pv0.batteryKwh) : Number(settings.batteryKwh);
+      const loss0 = v.liveLossPct != null && isFinite(Number(v.liveLossPct)) ? Number(v.liveLossPct) : (v.chargeType === 'DC' ? lossPctFor(v.location, v.chargeType, null) : Number(settings.liveLossPct != null ? settings.liveLossPct : 5));
+      const target0 = v.targetSoc != null && v.targetSoc > v.startSoc ? v.targetSoc : 100;
+      if (cap0 > 0) {
+        const speed0 = v.chargerPowerKw * (1 - loss0 / 100) / cap0 * 100;
+        const hrs0 = (target0 - v.startSoc) / speed0;
+        const units0 = v.chargerPowerKw * hrs0;
+        liveTxt = '⚡ Live estimate ON: ' + fmtNum(Math.round(speed0 * 10) / 10) + '% per hour · ' +
+          v.startSoc + '% → ' + target0 + '% in about ' + fmtDuration(Math.round(hrs0 * 60)) +
+          ' · ' + fmtNum(units0) + ' units · ' + fmtMoney(units0 * tariffFor(v.location)) +
+          ' estimated. Home % will update automatically every 1%.';
+      }
+    } else if (v.startSoc != null && isFinite(v.startSoc)) {
+      liveTxt += ' Choose charger power in More details to turn on the live estimate % on Home.';
+    }
+    box.textContent = liveTxt + odometerWarning(v);
     return;
   }
   if (v.endSoc <= v.startSoc) {
@@ -926,6 +971,8 @@ function renderFinish() {
           unitsOverride: s.unitsOverride != null ? s.unitsOverride : null,
           totalCostOverride: s.totalCostOverride != null ? s.totalCostOverride : null,
           latitude: s.latitude != null ? s.latitude : null, longitude: s.longitude != null ? s.longitude : null,
+          targetSoc: s.targetSoc != null ? s.targetSoc : 100,
+          liveLossPct: s.liveLossPct != null ? s.liveLossPct : null,
           vehicleId: s.vehicleId || settings.selectedVehicleId },
         s
       );
@@ -1582,7 +1629,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { try { renderLiveCharge(); } catch (e) {} try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -1616,6 +1663,8 @@ function resetForm() {
   $('endTime').value = '';
   $('endSoc').value = '';
   $('endSoc').disabled = false;
+  if ($('targetSoc')) $('targetSoc').value = 100;
+  if ($('liveLossPct')) $('liveLossPct').value = settings.liveLossPct != null ? settings.liveLossPct : 5;
   providerTouched = false;
   chargeTypeTouched = false;
   pickedLat = null;
@@ -1672,6 +1721,8 @@ function startEdit(id) {
   $('endTime').value = s.endTime || '';
   $('startSoc').value = s.startSoc;
   $('endSoc').value = s.endSoc == null ? '' : s.endSoc;
+  if ($('targetSoc')) $('targetSoc').value = s.targetSoc != null ? s.targetSoc : 100;
+  if ($('liveLossPct')) $('liveLossPct').value = s.liveLossPct != null ? s.liveLossPct : (settings.liveLossPct != null ? settings.liveLossPct : 5);
   $('location').value = s.location;
   providerTouched = true;
   chargeTypeTouched = true;
@@ -1745,6 +1796,8 @@ function showFormError(err, fieldIdOverride) {
       : /date/i.test(err) ? 'date'
       : /start time/i.test(err) ? 'startTime'
       : /end time/i.test(err) ? 'endTime'
+      : /live estimate charging loss/i.test(err) ? 'liveLossPct'
+      : /target battery/i.test(err) ? 'targetSoc'
       : /end battery/i.test(err) ? 'endSoc'
       : /start battery/i.test(err) ? 'startSoc'
       : /odometer/i.test(err) ? 'odometerKm'
@@ -1823,13 +1876,13 @@ $('sessionForm').addEventListener('submit', (e) => {
     showHomeMessage(!savedOk4 ? SAVE_FAIL_MSG : (finished
       ? '✅ Session saved: +' + (s.endSoc - s.startSoc) + '% · Battery added ' + fmtNum(s.batteryAddedKwh) + ' kWh · Electricity used ' + fmtNum(s.consumedKwh) + ' units' + (s.consumedEstimated ? ' (estimated)' : ' (actual)') + ' · ' + (s.totalCostOverride != null ? 'Actual paid ' : 'Estimated cost ') + fmtMoney(s.costInr) +
         (chargerLabel(s.chargeType, s.chargerPowerKw) ? ' · ' + chargerLabel(s.chargeType, s.chargerPowerKw) : '') + '.'
-      : '✅ Charging started. Finish it later from the panel below.' +
+      : '✅ Charging started. Live estimate on Home updates automatically every 1%. Finish it later from the panel below.' +
         (createdReminder ? ' Reminder set for ' + fmtClock(createdReminder.fireAt) + '.' : '')));
     showScreen('home');
   }
 });
 $('cancelEditBtn').addEventListener('click', cancelEdit);
-['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'location', 'provider', 'odometerKm',
+['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'targetSoc', 'liveLossPct', 'location', 'provider', 'odometerKm',
  'unitsOverride', 'totalCostOverride'].forEach((id) => {
   $(id).addEventListener('input', updatePreview);
   $(id).addEventListener('change', updatePreview);
@@ -2081,6 +2134,7 @@ function fillSettings() {
   $('chargerKw').value = settings.chargerKw;
   if ($('chargingLossAcPct')) $('chargingLossAcPct').value = settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10;
   if ($('chargingLossDcPct')) $('chargingLossDcPct').value = settings.chargingLossDcPct != null ? settings.chargingLossDcPct : 5;
+  if ($('liveLossSettingPct')) $('liveLossSettingPct').value = settings.liveLossPct != null ? settings.liveLossPct : 5;
   if ($('petrolPriceInr')) $('petrolPriceInr').value = settings.petrolPriceInr != null ? settings.petrolPriceInr : 105;
   if ($('petrolMileageKmL')) $('petrolMileageKmL').value =
     settings.petrolCarMileageKmL != null ? settings.petrolCarMileageKmL : 15;
@@ -2135,6 +2189,7 @@ $('settingsForm').addEventListener('submit', (e) => {
   const outsideT = Number($('outsideTariff').value);
   const lossAc = $('chargingLossAcPct') ? Number($('chargingLossAcPct').value) : 10;
   const lossDc = $('chargingLossDcPct') ? Number($('chargingLossDcPct').value) : 5;
+  const liveLoss = $('liveLossSettingPct') ? Number($('liveLossSettingPct').value) : 5;
   const petrolPrice = $('petrolPriceInr') ? Number($('petrolPriceInr').value) : 105;
   const petrolMileage = $('petrolMileageKmL') ? Number($('petrolMileageKmL').value) : 15;
   const petrolTwoMileage = $('petrolTwoWheelerMileageKmL')
@@ -2144,7 +2199,7 @@ $('settingsForm').addEventListener('submit', (e) => {
   const petrolVehicleMileage = petrolVehicleRaw === '' ? null : Number(petrolVehicleRaw);
   if (!isFinite(battery) || battery <= 0) { $('settingsMessage').textContent = 'Battery capacity must be more than 0 kWh.'; return; }
   if (!isFinite(homeT) || homeT < 0 || !isFinite(outsideT) || outsideT < 0) { $('settingsMessage').textContent = 'Electricity rates must be 0 or more.'; return; }
-  if (!isFinite(lossAc) || lossAc < 0 || lossAc > 50 || !isFinite(lossDc) || lossDc < 0 || lossDc > 50) { $('settingsMessage').textContent = 'Charging loss must be between 0% and 50%.'; return; }
+  if (!isFinite(lossAc) || lossAc < 0 || lossAc > 50 || !isFinite(lossDc) || lossDc < 0 || lossDc > 50 || !isFinite(liveLoss) || liveLoss < 0 || liveLoss > 50) { $('settingsMessage').textContent = 'Charging loss must be between 0% and 50%.'; return; }
   if (!isFinite(petrolPrice) || petrolPrice <= 0 || !isFinite(petrolMileage) || petrolMileage <= 0 ||
       !isFinite(petrolTwoMileage) || petrolTwoMileage <= 0 ||
       (petrolVehicleMileage != null && (!isFinite(petrolVehicleMileage) || petrolVehicleMileage <= 0))) {
@@ -2159,6 +2214,7 @@ $('settingsForm').addEventListener('submit', (e) => {
     meterReading: $('meterReading').value,
     chargingLossAcPct: lossAc,
     chargingLossDcPct: lossDc,
+    liveLossPct: liveLoss,
     petrolPriceInr: petrolPrice,
     petrolMileageKmL: petrolMileage,
     petrolCarMileageKmL: petrolMileage,
@@ -3165,7 +3221,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.37';
+const APP_VERSION = '3.38';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -5493,6 +5549,211 @@ if ($('exportTripsBtn')) $('exportTripsBtn').addEventListener('click', async () 
 });
 try { renderTrips(); } catch (e) {}
 
+// ---- Live charging estimate (v3.38) ----
+// Estimated battery % while charging, from start time/% + charger power.
+// The app cannot read live car battery; this is a calculation that updates
+// automatically, visible % changing every 1%. Anchor = last known actual %
+// (start, or user correction) + time, persisted on the open session so
+// closing/reopening the app continues the estimate. Included in backup
+// because it lives on the session record; old backups get defaults.
+var liveChargeMessages = {};
+function liveOpenSessions() {
+  return sessions.filter((s) => s.endSoc == null || !s.endTime)
+    .sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime));
+}
+function liveEstimate(s, nowMs) {
+  nowMs = nowMs == null ? Date.now() : nowMs;
+  const target = (s.targetSoc != null && Number(s.targetSoc) > s.startSoc && Number(s.targetSoc) <= 100)
+    ? Number(s.targetSoc) : 100;
+  const vehicle = getVehicle(s.vehicleId) || selectedVehicle();
+  const capacity = s.batteryKwhSnapshot != null && Number(s.batteryKwhSnapshot) > 0
+    ? Number(s.batteryKwhSnapshot)
+    : (vehicle && Number(vehicle.batteryKwh) > 0 ? Number(vehicle.batteryKwh) : Number(settings.batteryKwh));
+  const lossPct = s.liveLossPct != null && isFinite(Number(s.liveLossPct))
+    ? Number(s.liveLossPct)
+    : (s.chargeType === 'DC' ? lossPctFor(s.location, s.chargeType, null)
+      : Number(settings.liveLossPct != null ? settings.liveLossPct : 5));
+  const rate = s.liveRateSnapshot != null && isFinite(Number(s.liveRateSnapshot))
+    ? Number(s.liveRateSnapshot) : tariffFor(s.location);
+  const startMs = Date.parse(s.date + 'T' + s.startTime + ':00');
+  const anchorSoc = s.liveAnchorSoc != null && isFinite(Number(s.liveAnchorSoc))
+    ? Number(s.liveAnchorSoc) : Number(s.startSoc);
+  const anchorMs = s.liveAnchorAt && isFinite(Number(s.liveAnchorAt)) ? Number(s.liveAnchorAt) : startMs;
+  const kw = s.chargerPowerKw != null && Number(s.chargerPowerKw) > 0 ? Number(s.chargerPowerKw) : null;
+  const base = { target: target, vehicle: vehicle, capacity: capacity, lossPct: lossPct,
+    rate: rate, startMs: startMs, anchorSoc: anchorSoc, anchorMs: anchorMs, kw: kw,
+    off: s.liveEstimateOff === true };
+  if (base.off) return Object.assign(base, { ok: false, reason: 'off' });
+  if (!kw) return Object.assign(base, { ok: false, reason: 'power' });
+  if (!(capacity > 0)) return Object.assign(base, { ok: false, reason: 'capacity' });
+  if (!isFinite(startMs) || !isFinite(anchorMs)) return Object.assign(base, { ok: false, reason: 'time' });
+  const speedPerHour = kw * (1 - lossPct / 100) / capacity * 100;
+  if (!(speedPerHour > 0)) return Object.assign(base, { ok: false, reason: 'power' });
+  const elapsedFromAnchorH = Math.max(0, (nowMs - anchorMs) / 3600000);
+  const rawSoc = anchorSoc + elapsedFromAnchorH * speedPerHour;
+  const soc = Math.min(target, Math.max(0, rawSoc));
+  const reached = rawSoc >= target;
+  const finishMs = anchorMs + ((target - anchorSoc) / speedPerHour) * 3600000;
+  const remainingMin = reached ? 0 : Math.max(0, Math.round((finishMs - nowMs) / 60000));
+  // Electricity from the wall = charger kW x hours charging (capped at finish).
+  const chargeEndMs = Math.min(nowMs, finishMs);
+  const unitsSoFar = kw * Math.max(0, (chargeEndMs - startMs) / 3600000);
+  const totalHours = (target - Number(s.startSoc)) / speedPerHour;
+  // If user corrected anchor, total is units already used + remaining wall units.
+  const totalUnits = reached ? unitsSoFar
+    : unitsSoFar + kw * Math.max(0, (finishMs - nowMs) / 3600000);
+  return Object.assign(base, { ok: true, speedPerHour: speedPerHour, soc: soc,
+    displaySoc: Math.round(soc), reached: reached, finishMs: finishMs,
+    remainingMin: remainingMin, unitsSoFar: unitsSoFar, totalUnits: totalUnits,
+    costSoFar: unitsSoFar * rate, totalCost: totalUnits * rate,
+    totalHoursFromStart: totalHours, future: nowMs < startMs });
+}
+function liveEstimateForVehicle(vehicleId, nowMs) {
+  const open = liveOpenSessions().filter((s) =>
+    (s.vehicleId || settings.selectedVehicleId) === vehicleId);
+  for (const s of open) {
+    const est = liveEstimate(s, nowMs);
+    if (est.ok) return { session: s, est: est };
+  }
+  return null;
+}
+function fmtClockMs(ms) {
+  const d = new Date(ms);
+  let h = d.getHours(); const suffix = h >= 12 ? 'PM' : 'AM'; h = h % 12 === 0 ? 12 : h % 12;
+  return h + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + suffix;
+}
+function renderLiveCharge() {
+  const card = $('liveChargeCard');
+  if (!card) return;
+  const open = liveOpenSessions();
+  if (!open.length) { card.classList.add('hidden'); card.innerHTML = ''; return; }
+  // Preserve typed correction/power values across the 20s refresh.
+  const typed = {};
+  card.querySelectorAll('[data-live-input]').forEach((el) => {
+    typed[el.getAttribute('data-live-input')] = el.value;
+  });
+  const activeKey = document.activeElement && document.activeElement.getAttribute
+    ? document.activeElement.getAttribute('data-live-input') : null;
+  card.classList.remove('hidden');
+  card.innerHTML = '<h2>⚡ Live charging estimate</h2>' + open.map((s) => {
+    const est = liveEstimate(s);
+    const name = esc(s.vehicleNameSnapshot || (est.vehicle ? est.vehicle.name : 'Vehicle'));
+    const msg = (typeof liveChargeMessages !== 'undefined' && liveChargeMessages[s.id]) || '';
+    let body = '';
+    if (!est.ok && est.reason === 'off') {
+      body = '<p class="live-meta">Live estimate is OFF for this session. Your charging entry is still saved below.</p>' +
+        '<div class="actions"><button type="button" class="secondary" data-live-resume="' + esc(s.id) + '">Resume live estimate</button></div>';
+    } else if (!est.ok && est.reason === 'power') {
+      body = '<p class="live-meta">Charger power is not set, so live estimate % cannot calculate. Enter charger power (kW), e.g. 3.3 for home slow charging.</p>' +
+        '<div class="grid2"><label>Charger power (kW)<input type="number" min="0" step="0.1" inputmode="decimal" placeholder="3.3" data-live-input="power-' + esc(s.id) + '"></label></div>' +
+        '<div class="actions"><button type="button" class="primary" data-live-power="' + esc(s.id) + '">Turn on live estimate</button></div>';
+    } else if (!est.ok) {
+      body = '<p class="live-meta">Live estimate cannot calculate yet. Please check vehicle battery capacity in My Garage / Settings, then edit this charging entry.</p>';
+    } else {
+      const rangeKm = est.vehicle ? lowBatteryRangeKm({ vehicle: est.vehicle, soc: est.displaySoc }) : null;
+      body =
+        '<div class="live-soc-row"><span class="live-soc">' + est.displaySoc + '%</span>' +
+        '<span class="live-soc-label">Estimated battery<br><small>updates automatically every 1%</small></span></div>' +
+        '<div class="live-bar" role="img" aria-label="Estimated battery ' + est.displaySoc + ' percent, target ' + est.target + ' percent">' +
+        '<div class="live-fill" style="width:' + Math.max(0, Math.min(100, est.soc)) + '%"></div></div>' +
+        (est.reached
+          ? '<p class="live-reached">✅ Target ' + est.target + '% reached (estimated). Please finish charging below.</p>'
+          : est.future
+            ? '<p class="live-meta">Charging starts at ' + fmtTime(s.startTime) + '. Estimate will start then.</p>'
+            : '<p class="live-meta">Target ' + est.target + '% · about <strong>' + fmtDuration(est.remainingMin) +
+              '</strong> left · full by about <strong>' + fmtClockMs(est.finishMs) + '</strong></p>') +
+        '<p class="live-meta">Started ' + fmtDate(s.date) + ', ' + fmtTime(s.startTime) + ' at ' + s.startSoc + '% · ' +
+          fmtNum(est.kw) + ' kW charger · ' + fmtNum(Math.round(est.speedPerHour * 10) / 10) + '% per hour' +
+          (rangeKm != null ? ' · range about ' + rangeKm + ' km' : '') + '<br>' +
+          'Units so far <strong>' + fmtNum(est.unitsSoFar) + ' units</strong> · cost so far <strong>' + fmtMoney(est.costSoFar) + '</strong><br>' +
+          'Total to ' + est.target + '%: <strong>' + fmtNum(est.totalUnits) + ' units</strong> · <strong>' + fmtMoney(est.totalCost) + '</strong> estimated' +
+          ' (' + fmtMoney(est.rate) + '/unit, ' + fmtNum(est.lossPct) + '% loss)<br>' +
+          '<small>Estimated from time + charger power. The app cannot read live car battery directly.</small></p>' +
+        '<div class="grid2"><label>Correct actual % (from car)<input type="number" min="0" max="100" step="1" inputmode="numeric" placeholder="' + est.displaySoc + '" data-live-input="correct-' + esc(s.id) + '"></label></div>' +
+        '<div class="actions live-actions">' +
+        '<button type="button" class="secondary" data-live-correct="' + esc(s.id) + '">Correct %</button>' +
+        '<button type="button" class="primary" data-live-finish="' + esc(s.id) + '">Finish charging</button>' +
+        '<button type="button" class="secondary" data-live-cancel="' + esc(s.id) + '">Cancel live estimate</button></div>';
+    }
+    return '<div class="session live-session" data-live-id="' + esc(s.id) + '">' +
+      '<div class="session-top"><span class="session-title">' + name + '</span>' +
+      '<span class="badge progress">' + (s.location === 'home' ? 'Home' : 'Outside') + '</span></div>' +
+      body + '<p class="message live-message" role="status">' + esc(msg) + '</p></div>';
+  }).join('');
+  card.querySelectorAll('[data-live-input]').forEach((el) => {
+    const key = el.getAttribute('data-live-input');
+    if (typed[key]) el.value = typed[key];
+    if (activeKey === key) { try { el.focus({ preventScroll: true }); } catch (e) {} }
+  });
+  const findSession = (id) => sessions.find((x) => String(x.id) === String(id));
+  card.querySelectorAll('[data-live-correct]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-correct'); const s = findSession(id); if (!s) return;
+    const input = card.querySelector('[data-live-input="correct-' + CSS.escape(String(id)) + '"]');
+    const v = input && input.value !== '' ? Number(input.value) : null;
+    if (v == null || !isFinite(v) || v < 0 || v > 100) {
+      liveChargeMessages[id] = 'Enter actual battery % from car (0 to 100), then tap Correct %.';
+      renderLiveCharge(); return;
+    }
+    s.liveAnchorSoc = v; s.liveAnchorAt = Date.now(); s.updatedAt = Date.now();
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok ? '✅ Corrected to actual ' + v + '%. Estimate will continue from here.'
+      : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+  }));
+  card.querySelectorAll('[data-live-power]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-power'); const s = findSession(id); if (!s) return;
+    const input = card.querySelector('[data-live-input="power-' + CSS.escape(String(id)) + '"]');
+    const v = input && input.value !== '' ? Number(input.value) : null;
+    if (v == null || !isFinite(v) || v <= 0 || v > 1000) {
+      liveChargeMessages[id] = 'Enter charger power in kW, e.g. 3.3, then tap Turn on live estimate.';
+      renderLiveCharge(); return;
+    }
+    s.chargerPowerKw = round2(v); s.liveEstimateOff = false; s.updatedAt = Date.now();
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok ? '✅ Live estimate ON with ' + fmtNum(v) + ' kW charger.'
+      : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+  }));
+  card.querySelectorAll('[data-live-finish]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-finish'); const s = findSession(id); if (!s) return;
+    const est = liveEstimate(s);
+    renderFinish();
+    const wrap = document.querySelector('[data-finish-id="' + CSS.escape(String(id)) + '"]');
+    if (!wrap) { liveChargeMessages[id] = 'Finish panel not found. Please scroll down.'; renderLiveCharge(); return; }
+    const endSoc = est.ok ? Math.max(Math.min(100, est.displaySoc), Math.min(100, Number(s.startSoc) + 1)) : '';
+    wrap.querySelector('.finish-end-time').value = localTimeStr();
+    if (endSoc !== '') wrap.querySelector('.finish-end-soc').value = endSoc;
+    const msg = wrap.querySelector('.finish-message');
+    if (msg) msg.textContent = 'Filled estimated end % ' + endSoc + '. Check car %, correct if needed, then tap Finish Session.';
+    try { wrap.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+    const socInput = wrap.querySelector('.finish-end-soc');
+    if (socInput) setTimeout(() => { try { socInput.focus({ preventScroll: true }); } catch (e) {} }, 350);
+  }));
+  card.querySelectorAll('[data-live-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-cancel'); const s = findSession(id); if (!s) return;
+    if (!confirm('Cancel live estimate for this session? Your saved charging entry will not be deleted.')) return;
+    s.liveEstimateOff = true; s.updatedAt = Date.now();
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok ? 'Live estimate cancelled. Charging entry is still saved below.' : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+    showHomeMessage(liveChargeMessages[id]);
+  }));
+  card.querySelectorAll('[data-live-resume]').forEach((btn) => btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-live-resume'); const s = findSession(id); if (!s) return;
+    s.liveEstimateOff = false; s.updatedAt = Date.now();
+    const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+    liveChargeMessages[id] = ok ? '✅ Live estimate resumed.' : SAVE_FAIL_MSG;
+    renderLiveCharge(); try { renderBatteryPill(); } catch (e) {}
+  }));
+}
+// Refresh estimate frequently; visible integer % changes every 1%.
+setInterval(() => {
+  try { if (liveOpenSessions().length) { renderLiveCharge(); renderBatteryPill(); } } catch (e) {}
+}, 20000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { try { renderLiveCharge(); renderBatteryPill(); } catch (e) {} }
+});
+
 // ---- Low battery warning (v3.36, Seenu-approved animated design) ----
 // Last known battery only: newest trip end % or charging end % for the
 // default vehicle, whichever is newer. The app cannot read live car battery.
@@ -5565,7 +5826,10 @@ function renderBatteryPill() {
   const pill = $('batteryPill');
   if (!pill) return;
   const limit = Number(settings.lowBatteryLimitPct) || 20;
-  const reading = lowBatteryReading();
+  const liveVeh = lowBatteryVehicle();
+  const live = liveVeh ? liveEstimateForVehicle(liveVeh.id) : null;
+  const reading = live ? { soc: live.est.displaySoc, vehicle: liveVeh, source: 'Live estimate',
+    date: live.session.date, time: live.session.startTime, live: live } : lowBatteryReading();
   const text = $('batteryPillText');
   pill.classList.remove('is-good', 'is-mid', 'is-low', 'is-none');
   let detailHtml;
@@ -5580,16 +5844,25 @@ function renderBatteryPill() {
     const state = reading.soc <= limit ? 'is-low' : (reading.soc > 50 ? 'is-good' : 'is-mid');
     pill.classList.add(state);
     if (text) text.textContent = fmtNum(reading.soc) + '% · ' + rangeKm + ' km';
-    pill.setAttribute('aria-label', 'Battery ' + fmtNum(reading.soc) + ' percent, estimated range ' +
+    pill.setAttribute('aria-label', (reading.live ? 'Estimated battery ' : 'Battery ') + fmtNum(reading.soc) + ' percent, estimated range ' +
       rangeKm + ' kilometres. Tap for details');
     const when = fmtDate(reading.date) + (reading.time ? ', ' + fmtTime(reading.time) : '');
-    detailHtml = '<strong>Battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
-      esc(reading.vehicle.name || 'Vehicle') + '<br>' +
-      'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
-      'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
-      'Warning limit <strong>' + esc(limit) + '%</strong>' +
-      (reading.soc <= limit ? ' · <strong>Battery low</strong>' : '') + '<br>' +
-      '<small>Based on your last entry. The app cannot read live car battery directly.</small>';
+    detailHtml = reading.live
+      ? '<strong>Estimated battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
+        esc(reading.vehicle.name || 'Vehicle') + '<br>' +
+        '⚡ Charging now (live estimate, updates every 1%)<br>' +
+        'Target ' + esc(reading.live.est.target) + '% · full by about <strong>' +
+        esc(fmtClockMs(reading.live.est.finishMs)) + '</strong><br>' +
+        'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
+        'Warning limit <strong>' + esc(limit) + '%</strong><br>' +
+        '<small>Estimated from start time + charger power. The app cannot read live car battery directly.</small>'
+      : '<strong>Battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
+        esc(reading.vehicle.name || 'Vehicle') + '<br>' +
+        'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
+        'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
+        'Warning limit <strong>' + esc(limit) + '%</strong>' +
+        (reading.soc <= limit ? ' · <strong>Battery low</strong>' : '') + '<br>' +
+        '<small>Based on your last entry. The app cannot read live car battery directly.</small>';
   }
   pill.setAttribute('aria-expanded', batteryPillDetailOpen ? 'true' : 'false');
   const detail = $('batteryPillDetail');
@@ -5615,7 +5888,9 @@ function renderLowBattery() {
   if (!card) return;
   const limit = Number(settings.lowBatteryLimitPct) || 20;
   const reading = settings.lowBatteryEnabled !== false ? lowBatteryReading() : null;
-  if (!reading || reading.soc > limit || settings.lowBatteryDismissedSig === reading.sig) {
+  const liveNow = reading ? liveEstimateForVehicle(reading.vehicle.id) : null;
+  if (!reading || reading.soc > limit || (liveNow && liveNow.est.displaySoc > limit) ||
+      settings.lowBatteryDismissedSig === reading.sig) {
     card.classList.add('hidden'); card.innerHTML = ''; card.removeAttribute('data-low-sig'); return;
   }
   if (!card.classList.contains('hidden') && card.getAttribute('data-low-sig') === reading.sig + '|' + limit) {
