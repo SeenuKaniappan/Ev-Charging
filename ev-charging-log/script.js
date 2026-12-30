@@ -1492,9 +1492,249 @@ function petrolSavingsByVehicle(rows) {
     petrolCost: round2(parts.reduce((a, x) => a + x.petrolCost, 0)),
     saved: round2(parts.reduce((a, x) => a + x.saved, 0)) };
 }
+// ---- v3.46: Home Option C savings + Power BI style Dashboard ----
+// Savings so far = total km driven x (petrol Rs/km - EV Rs/km).
+// Total km basis, in order: vehicle current odometer, else Trips total,
+// else charging-record km. EV Rs/km from Trips, else charging records,
+// else a labelled estimate from home rate. Petrol Rs/km = petrol price
+// (Settings, default Rs105/litre) / mileage (Settings, car default
+// 15 km/litre) = Rs7.00/km by default. Per-km figures are rounded to
+// 2 decimals before multiplying, so the shown maths matches exactly
+// (e.g. 19,754 km x (7.00 - 1.94) = Rs99,955).
+var dashPeriod = 'month';
+function petrolPerKm(vehicle) {
+  const price = Number(settings.petrolPriceInr) > 0 ? Number(settings.petrolPriceInr) : 105;
+  const mileage = petrolMileageForVehicle(vehicle || null);
+  return round2(price / mileage);
+}
+function evCostPerKmForVehicle(vehicle) {
+  if (!vehicle) return { perKm: null, source: null };
+  let km = 0, cost = 0;
+  (settings.trips || []).filter((t) => t.vehicleId === vehicle.id).forEach((t) => {
+    try { const c = tripCalc(t); if (c.distanceKm > 0) { km += c.distanceKm; cost += c.estCost; } } catch (e) {}
+  });
+  if (km > 0) return { perKm: round2(cost / km), source: 'Trips' };
+  const rows = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === vehicle.id && s.costInr != null);
+  const pt = periodTotals(rows);
+  if (pt.costPerKm != null) return { perKm: pt.costPerKm, source: 'charging records' };
+  const kmPerKwh = (vehicle.type === 'scooter' || vehicle.type === 'bike') ? 25 : 8;
+  const loss = Number(settings.chargingLossAcPct != null ? settings.chargingLossAcPct : 10);
+  const tariff = Number(settings.homeTariff) || 0;
+  if (tariff > 0) return { perKm: round2(tariff * (1 + loss / 100) / kmPerKwh), source: 'estimated from home rate' };
+  return { perKm: null, source: null };
+}
+function savingsSoFar() {
+  ensureVehicles(settings);
+  const vehicles = vehicleFilter !== 'all' && getVehicle(vehicleFilter)
+    ? [getVehicle(vehicleFilter)] : settings.vehicles;
+  const parts = [];
+  vehicles.forEach((v) => {
+    let km = null, basis = null;
+    const odo = healthCurrentOdometer(v);
+    if (odo != null && odo > 0) { km = odo; basis = 'odometer'; }
+    if (km == null) {
+      let tripKm = 0;
+      (settings.trips || []).filter((t) => t.vehicleId === v.id).forEach((t) => {
+        try { const c = tripCalc(t); if (c.distanceKm > 0) tripKm += c.distanceKm; } catch (e) {}
+      });
+      if (tripKm > 0) { km = round2(tripKm); basis = 'Trips total'; }
+    }
+    if (km == null) {
+      const rows = sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === v.id && s.costInr != null);
+      const pt = periodTotals(rows);
+      if (pt.km != null && pt.km > 0) { km = pt.km; basis = 'charging records'; }
+    }
+    if (km == null || !(km > 0)) return;
+    const ev = evCostPerKmForVehicle(v);
+    if (ev.perKm == null) return;
+    const petrol = petrolPerKm(v);
+    const savedPerKm = round2(petrol - ev.perKm);
+    parts.push({ vehicle: v, km: km, basis: basis, evPerKm: ev.perKm, evSource: ev.source,
+      petrolPerKm: petrol, savedPerKm: savedPerKm, saved: round2(km * savedPerKm) });
+  });
+  if (!parts.length) return null;
+  const km = parts.reduce((a, x) => a + x.km, 0);
+  const saved = round2(parts.reduce((a, x) => a + x.saved, 0));
+  return { parts: parts, km: km, saved: saved,
+    savedPerKm: km > 0 ? round2(saved / km) : 0,
+    evPerKm: parts.length === 1 ? parts[0].evPerKm : null,
+    petrolPerKm: parts.length === 1 ? parts[0].petrolPerKm : null,
+    basis: parts.map((x) => x.vehicle.name + ': ' + x.km.toLocaleString('en-IN') +
+      ' km (' + x.basis + ') x (' + fmtMoney(x.petrolPerKm) + '/km petrol - ' +
+      fmtMoney(x.evPerKm) + '/km EV from ' + x.evSource + ')').join('; ') };
+}
+function fmtSavedAmount(saved) {
+  return saved >= 0 ? '₹' + Math.round(saved).toLocaleString('en-IN')
+    : '-₹' + Math.round(-saved).toLocaleString('en-IN');
+}
+function renderHomeSavings(monthT) {
+  const val = $('homeSavingsValue'), sub = $('homeSavingsSub');
+  if (!val || !sub) return;
+  const s = savingsSoFar();
+  if (s) {
+    val.textContent = fmtSavedAmount(s.saved);
+    sub.textContent = s.saved >= 0
+      ? fmtMoney(s.savedPerKm) + '/km saved · ' + s.km.toLocaleString('en-IN') + ' km'
+      : fmtMoney(-s.savedPerKm) + '/km more than petrol · ' + s.km.toLocaleString('en-IN') + ' km';
+  } else {
+    val.textContent = '₹0';
+    sub.textContent = 'Add a trip to see savings';
+  }
+  if ($('homeMonthLabel')) $('homeMonthLabel').textContent =
+    monthName(viewYear, viewMonth).toUpperCase();
+  if ($('homeMonthValue')) $('homeMonthValue').textContent = fmtMoney(monthT.cost);
+  if ($('homeMonthSub')) $('homeMonthSub').textContent = monthT.costPerKm != null
+    ? fmtMoney(monthT.costPerKm) + '/km' + (monthT.kmSource === 'trips' ? ' · from Trips' : '')
+    : 'Add km to see cost/km';
+}
+function dashPeriodData() {
+  const nowD = new Date();
+  if (dashPeriod === 'year') {
+    const y = nowD.getFullYear();
+    return { label: String(y), totals: yearTotals(y),
+      prevCost: yearTotals(y - 1).cost, prevLabel: String(y - 1),
+      prefix: String(y) + '-' };
+  }
+  if (dashPeriod === 'all') {
+    const rows = filteredByVehicle(sessions.filter((s) => s.costInr != null));
+    return { label: 'All time', totals: withTripKmFallback(periodTotals(rows), ''),
+      prevCost: null, prevLabel: '', prefix: '' };
+  }
+  const y = nowD.getFullYear(), m = nowD.getMonth();
+  const prev = new Date(y, m - 1, 1);
+  return { label: monthName(y, m), totals: monthTotals(y, m),
+    prevCost: monthTotals(prev.getFullYear(), prev.getMonth()).cost,
+    prevLabel: monthName(prev.getFullYear(), prev.getMonth()),
+    prefix: monthKey(y, m) };
+}
+function renderDashboard() {
+  const wrap = $('reportsDashboard');
+  if (!wrap) return;
+  ensureVehicles(settings);
+  document.querySelectorAll('[data-dash-period]').forEach((b) =>
+    b.classList.toggle('active', b.getAttribute('data-dash-period') === dashPeriod));
+  const d = dashPeriodData();
+  const t = d.totals;
+  const vehicle = vehicleFilter !== 'all' && getVehicle(vehicleFilter)
+    ? getVehicle(vehicleFilter) : selectedVehicle();
+  if ($('dashSubtitle')) $('dashSubtitle').textContent =
+    d.label + (vehicle ? ' · ' + vehicle.name : '');
+  if ($('dashCost')) $('dashCost').textContent = fmtMoney(t.cost);
+  if ($('dashCostSub')) {
+    if (d.prevCost != null && d.prevCost > 0) {
+      const pct = Math.round((t.cost - d.prevCost) / d.prevCost * 100);
+      $('dashCostSub').textContent = (pct <= 0 ? '▼ ' + Math.abs(pct) + '% vs ' : '▲ ' + pct + '% vs ') +
+        d.prevLabel + ' (' + fmtMoney(d.prevCost) + ')';
+    } else if (d.prevCost != null) {
+      $('dashCostSub').textContent = 'No cost in ' + d.prevLabel;
+    } else $('dashCostSub').textContent = t.count + ' session' + (t.count === 1 ? '' : 's') + ' total';
+  }
+  const ev = evCostPerKmForVehicle(vehicle);
+  const cpk = t.costPerKm != null ? t.costPerKm : ev.perKm;
+  if ($('dashCpk')) $('dashCpk').textContent = cpk != null ? fmtMoney(cpk) + '/km' : '—';
+  if ($('dashCpkSub')) $('dashCpkSub').textContent =
+    'Petrol ' + fmtMoney(petrolPerKm(vehicle)) + '/km' +
+    (t.costPerKm == null && ev.source ? ' · EV ' + ev.source : '');
+  // km per 1% from Trips in period, else all Trips
+  let tripKm = 0, tripPct = 0;
+  (settings.trips || []).filter((x) => x.date && x.date.startsWith(d.prefix) &&
+    (vehicleFilter === 'all' || x.vehicleId === vehicleFilter)).forEach((x) => {
+    try { const c = tripCalc(x); if (c.distanceKm > 0 && c.batteryUsedPct > 0) { tripKm += c.distanceKm; tripPct += c.batteryUsedPct; } } catch (e) {}
+  });
+  if (!(tripPct > 0)) {
+    (settings.trips || []).filter((x) => vehicleFilter === 'all' || x.vehicleId === vehicleFilter)
+      .forEach((x) => {
+        try { const c = tripCalc(x); if (c.distanceKm > 0 && c.batteryUsedPct > 0) { tripKm += c.distanceKm; tripPct += c.batteryUsedPct; } } catch (e) {}
+      });
+  }
+  const kmPerPct = tripPct > 0 ? Math.round(tripKm / tripPct * 10) / 10 : null;
+  if ($('dashKm')) $('dashKm').textContent = t.km != null ? t.km.toLocaleString('en-IN') + ' km' : '—';
+  if ($('dashKmSub')) $('dashKmSub').textContent =
+    (kmPerPct != null ? kmPerPct + ' km per 1%' : 'Add a trip for km per 1%') +
+    (t.kmSource === 'trips' ? ' · from Trips' : '');
+  const reading = lowBatteryReading();
+  if ($('dashBattery')) $('dashBattery').textContent = reading ? fmtNum(reading.soc) + '%' : '--%';
+  if ($('dashBatterySub')) $('dashBatterySub').textContent = reading
+    ? 'about ' + lowBatteryRangeKm(reading) + ' km range (est.)'
+    : 'Add charging or trip entry';
+  // Last 6 months bar chart (pure CSS bars, same style as Home)
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const md = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ d: md, mt: monthTotals(md.getFullYear(), md.getMonth()) });
+  }
+  const max = Math.max.apply(null, months.map((x) => x.mt.cost).concat([1]));
+  if ($('dashChart')) $('dashChart').innerHTML = months.map((x, idx) => {
+    const h = Math.max(4, Math.round((x.mt.cost / max) * 100));
+    const mon = x.d.toLocaleString('en-IN', { month: 'short' });
+    const title = monthName(x.d.getFullYear(), x.d.getMonth()) + ': ' + fmtMoney(x.mt.cost);
+    return '<div class="chart-col' + (idx === 5 ? ' current' : '') + '" title="' + esc(title) + '">' +
+      '<em>' + (x.mt.cost ? '₹' + Math.round(x.mt.cost).toLocaleString('en-IN') : '₹0') + '</em>' +
+      '<div class="chart-bar" style="height:' + h + '%"></div><small>' + mon + '</small></div>';
+  }).join('');
+  const splitTotal = t.home + t.outside;
+  const homePct = splitTotal > 0 ? Math.round(t.home / splitTotal * 100) : 0;
+  const outPct = splitTotal > 0 ? 100 - homePct : 0;
+  if ($('dashSplitHome')) $('dashSplitHome').style.width = homePct + '%';
+  if ($('dashSplitOutside')) $('dashSplitOutside').style.width = outPct + '%';
+  if ($('dashSplitText')) $('dashSplitText').textContent = splitTotal > 0
+    ? 'Home ' + homePct + '% (' + fmtMoney(t.home) + ') · Outside ' + outPct + '% (' + fmtMoney(t.outside) + ')'
+    : 'No charging cost in this period yet';
+  // Vehicle health summary
+  if (vehicle) {
+    const h = vehicleHealth(vehicle);
+    if ($('dashHealthTitle')) $('dashHealthTitle').textContent =
+      'Vehicle Health' + (h.score != null ? ' ' + h.score + '%' : '');
+    if ($('dashHealthLines')) $('dashHealthLines').innerHTML = h.items
+      .filter((i) => ['service', 'insurance', 'puc'].includes(i.key))
+      .map((i) => esc(i.icon + ' ' + i.title + ': ' + i.badge +
+        (i.key === 'puc' && i.status === 'na' ? ' (not required for EV)' : ''))).join('<br>');
+  }
+  const s = savingsSoFar();
+  if ($('dashInsight')) {
+    if (t.km != null && t.km > 0 && cpk != null) {
+      const saved = round2(t.km * round2(petrolPerKm(vehicle) - cpk));
+      $('dashInsight').textContent = saved >= 0
+        ? '💡 You saved about ' + fmtSavedAmount(saved) + ' vs petrol in ' + d.label.toLowerCase() + '.'
+        : '💡 EV cost was about ' + fmtSavedAmount(-saved) + ' more than petrol in ' + d.label.toLowerCase() + '.';
+    } else if (s) {
+      $('dashInsight').textContent = s.saved >= 0
+        ? '💡 Savings so far vs petrol: ' + fmtSavedAmount(s.saved) + ' (' + s.km.toLocaleString('en-IN') + ' km).'
+        : '💡 EV cost so far is ' + fmtSavedAmount(-s.saved) + ' more than petrol (' + s.km.toLocaleString('en-IN') + ' km).';
+    } else {
+      $('dashInsight').textContent = '💡 Add a trip or odometer reading to see your savings vs petrol.';
+    }
+  }
+  if ($('dashBasis')) $('dashBasis').textContent = s
+    ? 'Savings so far basis: ' + s.basis + ' = ' + fmtSavedAmount(s.saved) +
+      '. Petrol price/mileage can be changed in Settings.'
+    : 'Savings basis: add vehicle odometer (Garage) or a Trip, then savings = km x (petrol Rs/km - EV Rs/km).';
+}
+document.querySelectorAll('[data-dash-period]').forEach((btn) =>
+  btn.addEventListener('click', () => { dashPeriod = btn.getAttribute('data-dash-period'); renderDashboard(); }));
+function openDashboard() {
+  showScreen('reports');
+  renderDashboard();
+  const el = $('reportsDashboard');
+  if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block: 'start' }), 60);
+}
+if ($('homeSavingsCard')) $('homeSavingsCard').addEventListener('click', openDashboard);
+if ($('homeMonthCard')) $('homeMonthCard').addEventListener('click', openDashboard);
+if ($('dashCostCard')) $('dashCostCard').addEventListener('click', () => showScreen('history'));
+if ($('dashCpkCard')) $('dashCpkCard').addEventListener('click', () => showScreen('history'));
+if ($('dashKmCard')) $('dashKmCard').addEventListener('click', () => showScreen('trips'));
+if ($('dashBatteryCard')) $('dashBatteryCard').addEventListener('click', () => showScreen('garage'));
+if ($('dashHealthCard')) $('dashHealthCard').addEventListener('click', () => {
+  const v = vehicleFilter !== 'all' && getVehicle(vehicleFilter)
+    ? getVehicle(vehicleFilter) : selectedVehicle();
+  showScreen('garage');
+  if (v && typeof openGarageVehicle === 'function') openGarageVehicle(v.id);
+});
 function renderSummary() {
   $('monthLabel').textContent = monthName(viewYear, viewMonth);
   const t = monthTotals(viewYear, viewMonth);
+  try { renderHomeSavings(t); } catch (e) {}
+  try { renderDashboard(); } catch (e) {}
   $('statCost').textContent = fmtMoney(t.cost);
   $('heroCost').textContent = fmtMoney(t.cost);
   const filterVehicle = vehicleFilter !== 'all' ? getVehicle(vehicleFilter) : null;
@@ -3367,7 +3607,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.45';
+const APP_VERSION = '3.46';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 

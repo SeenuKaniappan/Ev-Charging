@@ -1,9 +1,9 @@
 'use strict';
 
-// v3.45: new cache name + versioned assets so Safari never mixes an
+// v3.46: new cache name + versioned assets so Safari never mixes an
 // old script with a new page (the v3.37 rollback dead-tap cause).
-const CACHE = 'ev-charging-log-v345';
-const ASSETS = ['./', 'index.html', 'styles.css?v=345', 'script.js?v=345', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'ev-charging-log-v346';
+const ASSETS = ['./', 'index.html', 'styles.css?v=346', 'script.js?v=346', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=345">
+<link rel="stylesheet" href="styles.css?v=346">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -82,6 +82,18 @@
         <strong id="monthLabel"></strong>
         <button type="button" id="nextMonth" aria-label="Next month">›</button>
       </div>
+    </div>
+    <div class="savings-row" id="homeSavingsRow">
+      <button type="button" class="savings-half" id="homeSavingsCard" aria-label="Savings so far versus petrol. Tap to open dashboard">
+        <small>💰 SAVINGS SO FAR</small>
+        <strong id="homeSavingsValue">₹0</strong>
+        <span id="homeSavingsSub">Add a trip to see savings</span>
+      </button>
+      <button type="button" class="month-half" id="homeMonthCard" aria-label="This month charging cost. Tap to open dashboard">
+        <small id="homeMonthLabel">THIS MONTH</small>
+        <strong id="homeMonthValue">₹0</strong>
+        <span id="homeMonthSub">—/km</span>
+      </button>
     </div>
     <div class="hero-card">
       <small id="heroMonth">THIS MONTH TOTAL COST</small>
@@ -448,6 +460,33 @@
 <div class="screen" id="screen-reports" data-screen="reports">
   <div class="hello-block"><h1>Reports ⭐</h1><p class="car-line">Premium · ₹150 lifetime</p></div>
   <div id="reportsVehicleFilter" class="chips vehicle-filter hidden" role="group" aria-label="Filter reports by vehicle"></div>
+  <section class="card dash-card-wrap" id="reportsDashboard">
+    <div class="dash-head">
+      <div><h2>📊 Dashboard</h2><p class="hint" id="dashSubtitle">Your EV at a glance</p></div>
+    </div>
+    <div class="chips dash-filters" role="group" aria-label="Dashboard period">
+      <button type="button" class="chip active" data-dash-period="month">Month</button>
+      <button type="button" class="chip" data-dash-period="year">Year</button>
+      <button type="button" class="chip" data-dash-period="all">All Time</button>
+    </div>
+    <div class="dash-grid">
+      <button type="button" class="dash-stat" id="dashCostCard"><span>TOTAL COST</span><strong id="dashCost">₹0</strong><small id="dashCostSub"></small></button>
+      <button type="button" class="dash-stat" id="dashCpkCard"><span>COST / KM</span><strong id="dashCpk">—</strong><small id="dashCpkSub"></small></button>
+      <button type="button" class="dash-stat" id="dashKmCard"><span>DISTANCE</span><strong id="dashKm">—</strong><small id="dashKmSub"></small></button>
+      <button type="button" class="dash-stat" id="dashBatteryCard"><span>BATTERY</span><strong id="dashBattery">--%</strong><small id="dashBatterySub"></small></button>
+    </div>
+    <h3>Monthly cost — last 6 months</h3>
+    <div id="dashChart" class="month-chart" role="img" aria-label="Last 6 months charging cost chart"></div>
+    <div class="dash-grid">
+      <div class="dash-panel"><h3>Home vs Outside</h3>
+        <div class="split-bar" id="dashSplitBar" aria-hidden="true"><i id="dashSplitHome"></i><i id="dashSplitOutside"></i></div>
+        <p class="hint" id="dashSplitText">Home 0% · Outside 0%</p></div>
+      <button type="button" class="dash-panel dash-health" id="dashHealthCard"><h3 id="dashHealthTitle">Vehicle Health</h3>
+        <div class="dash-health-lines" id="dashHealthLines"></div></button>
+    </div>
+    <p class="dash-insight" id="dashInsight"></p>
+    <p class="hint" id="dashBasis"></p>
+  </section>
   <section class="card savings-card">
     <small>⭐ PREMIUM REPORTS</small>
     <h2 id="savingsTitle">Savings vs petrol</h2>
@@ -758,7 +797,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.45</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.46</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -786,6 +825,6 @@
   </div>
 </section>
 
-<script src="script.js?v=345"></script>
+<script src="script.js?v=346"></script>
 </body>
 </html>

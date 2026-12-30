@@ -399,3 +399,29 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 .svc-section{font-weight:800;margin:14px 0 4px}
 .svc-map-results{display:grid;gap:8px;margin:8px 0}
 .svc-map-result{text-align:left;white-space:normal;line-height:1.4;padding:12px}
+
+/* v3.46: Home Option C savings + Power BI style dashboard */
+.savings-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:6px}
+.savings-half,.month-half{text-align:left;border-radius:18px;padding:14px;min-width:0;color:var(--text);cursor:pointer}
+.savings-half{background:linear-gradient(135deg,#00b37e,#007a5a);border:0;color:#fff;box-shadow:0 12px 26px rgba(0,179,126,.25)}
+.month-half{background:var(--card2);border:1px solid var(--line)}
+.savings-half small,.month-half small{display:block;font-size:11px;letter-spacing:.1em;font-weight:800;opacity:.92}
+.savings-half strong,.month-half strong{display:block;font-size:26px;line-height:1.15;margin:4px 0;word-break:break-word}
+.savings-half span,.month-half span{display:block;font-size:12px;opacity:.95;line-height:1.4}
+.dash-head h2{margin-bottom:2px}
+.dash-filters{margin:10px 0}
+.dash-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:12px}
+.dash-stat{text-align:left;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:13px;min-height:92px;color:var(--text);cursor:pointer;min-width:0}
+.dash-stat span{display:block;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8fc9b8;font-weight:700}
+.dash-stat strong{display:block;font-size:24px;margin:5px 0 3px;word-break:break-word}
+.dash-stat small{display:block;color:var(--muted);font-size:12px;line-height:1.45}
+.dash-panel{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:13px;min-width:0;text-align:left;color:var(--text)}
+.dash-panel h3{margin:0 0 10px;font-size:15px}
+button.dash-panel{cursor:pointer;width:100%}
+.split-bar{display:flex;height:14px;border-radius:999px;overflow:hidden;background:#1d4552;margin:8px 0}
+.split-bar i{display:block;height:100%}
+#dashSplitHome{background:var(--green)}
+#dashSplitOutside{background:var(--gold)}
+.dash-health-lines{color:var(--muted);font-size:13px;line-height:1.65}
+.dash-insight{background:#0b3b2e;border:1px solid #1f7a5c;border-radius:14px;padding:12px 14px;margin:14px 0 6px;font-weight:700;line-height:1.5}
+@media (max-width:380px){.savings-half strong,.month-half strong{font-size:22px}.dash-stat strong{font-size:20px}}
