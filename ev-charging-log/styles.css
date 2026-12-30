@@ -333,7 +333,8 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 
 /* v3.37 Animated Design 2: lightning battery pill on Home (Seenu-chosen) */
 @keyframes batteryPillBolt{0%,100%{transform:scale(1) rotate(0deg)}50%{transform:scale(1.25) rotate(8deg)}}
-.battery-pill{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;margin-top:4px;
+.battery-pill-wrap{flex:0 0 auto;text-align:center}
+.battery-pill{position:relative;overflow:hidden;isolation:isolate;flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;margin-top:4px;
   padding:9px 13px;border-radius:999px;border:1px solid var(--line);background:var(--card);
   color:var(--text);font:inherit;font-weight:900;font-size:14px;cursor:pointer;white-space:nowrap;min-height:42px}
 .battery-pill-bolt{display:inline-block;animation:batteryPillBolt 1s ease-in-out infinite}
@@ -347,4 +348,20 @@ body.first-run-active .bottom-nav,body.first-run-active .topbar{display:none}
 @media (max-width:380px){.battery-pill{padding:8px 10px;font-size:13px}}
 @media (prefers-reduced-motion: reduce){
   .battery-pill-bolt{animation:none!important}
+}
+
+/* v3.40 oval charging estimate: fill = estimated %, yellow shine moves
+   left -> right inside the oval only. No line/card outside. */
+@keyframes batteryPillYellowMove{0%{transform:translateX(-130%)}100%{transform:translateX(280%)}}
+.battery-pill-fill{position:absolute;left:0;top:0;bottom:0;width:0%;z-index:0;overflow:hidden;
+  background:linear-gradient(90deg,rgba(20,184,166,.85),rgba(250,204,21,.55));transition:width .8s ease}
+.battery-pill.is-charging .battery-pill-fill::after{content:'';position:absolute;top:0;bottom:0;left:0;width:45%;
+  background:linear-gradient(90deg,transparent,rgba(250,204,21,.95),transparent);
+  animation:batteryPillYellowMove 2.2s linear infinite}
+.battery-pill.is-full .battery-pill-fill::after{animation:none}
+.battery-pill-content{position:relative;z-index:1;display:inline-flex;align-items:center;gap:5px}
+.battery-pill-time-left{color:var(--muted);font-size:11px;line-height:1.3;margin-top:4px;white-space:nowrap}
+@media (prefers-reduced-motion: reduce){
+  .battery-pill.is-charging .battery-pill-fill::after{animation:none!important}
+  .battery-pill-fill{transition:none}
 }

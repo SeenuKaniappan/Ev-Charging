@@ -163,7 +163,9 @@ function sanitizeSessionRecord(raw) {
   if (!isFinite(startSoc) || startSoc < 0 || startSoc > 100) return null;
   const endSoc = raw.endSoc == null || raw.endSoc === '' ? null : Number(raw.endSoc);
   const endTime = raw.endTime ? String(raw.endTime).slice(0, 5) : null;
-  if ((endSoc == null) !== (endTime == null)) return null;
+  // v3.40: endSoc without endTime is the charging target while still
+  // charging (manual/auto estimate). endTime without endSoc is invalid.
+  if (endTime != null && endSoc == null) return null;
   if (endSoc != null && (!isFinite(endSoc) || endSoc <= startSoc || endSoc > 100)) return null;
   if (endTime != null && !isValidTimeStr(endTime)) return null;
   const num = (v) => (v == null || v === '' || !isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
@@ -220,6 +222,9 @@ function sanitizeSessionRecord(raw) {
     carCalibSoc: num(raw.carCalibSoc),
     carCalibAt: num(raw.carCalibAt),
     carCalibTargetSoc: num(raw.carCalibTargetSoc),
+    estimatedHours: (num(raw.estimatedHours) != null && num(raw.estimatedHours) <= 72) ? Math.floor(num(raw.estimatedHours)) : null,
+    estimatedMinutes: (num(raw.estimatedMinutes) != null && num(raw.estimatedMinutes) <= 59) ? Math.floor(num(raw.estimatedMinutes)) : null,
+    estimatedDurationMin: (num(raw.estimatedDurationMin) > 0 && num(raw.estimatedDurationMin) <= 72 * 60 + 59) ? num(raw.estimatedDurationMin) : null,
     updatedAt: num(raw.updatedAt) || Date.now()
   };
 }
@@ -648,6 +653,79 @@ function calculate(startSoc, endSoc, location, tariffUsed, unitsOverride, totalC
   return { increase, batteryAddedKwh, consumedKwh, consumedEstimated, lossPct,
     batteryKwh: capacity, units: consumedKwh, cost, costPerPercent, tariff, pricePerKwh };
 }
+// ---- v3.40 charging time estimate (manual hr/min or auto from kWh) ----
+// Manual estimated hr/min always wins. Blank = auto:
+// hours = ((target-start)/100 * battery kWh) / (charger kW * (1-loss%)).
+function autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct) {
+  const start = Number(startSoc), target = Number(targetSoc);
+  const kwh = Number(batteryKwh), kw = Number(chargerKw), loss = Number(lossPct);
+  if (!isFinite(start) || !isFinite(target) || target <= start) return null;
+  if (!isFinite(kwh) || kwh <= 0 || !isFinite(kw) || kw <= 0) return null;
+  if (!isFinite(loss) || loss < 0 || loss >= 100) return null;
+  const mins = (((target - start) / 100) * kwh) / (kw * (1 - loss / 100)) * 60;
+  return isFinite(mins) && mins > 0 ? mins : null;
+}
+function fmtEstimateDuration(totalMin) {
+  const mins = Math.max(0, Math.round(Number(totalMin) || 0));
+  const h = Math.floor(mins / 60), m = mins % 60;
+  if (h > 0) return h + ' hr ' + String(m).padStart(2, '0') + ' min';
+  return m + ' min';
+}
+function manualEstimateDurationMin(src) {
+  if (!src) return null;
+  const h = src.estimatedHours, m = src.estimatedMinutes;
+  if (h == null && m == null) {
+    const d = Number(src.estimatedDurationMin);
+    return isFinite(d) && d > 0 ? d : null;
+  }
+  const total = (Number(h) || 0) * 60 + (Number(m) || 0);
+  return total > 0 ? total : null;
+}
+function sessionEstimateAt(session, nowMs) {
+  if (!session || session.endTime) return null;
+  const startMs = Date.parse(session.date + 'T' + (session.startTime || '00:00') + ':00');
+  if (!isFinite(startMs)) return null;
+  const startSoc = Number(session.startSoc);
+  const targetSoc = session.endSoc != null && Number(session.endSoc) > startSoc
+    ? Number(session.endSoc) : 100;
+  if (!isFinite(startSoc) || targetSoc <= startSoc) return null;
+  let durationMin = manualEstimateDurationMin(session);
+  let auto = false, batteryKwh = null, chargerKw = null, lossPct = null;
+  if (durationMin == null) {
+    const vehicle = getVehicle(session.vehicleId) || selectedVehicle();
+    batteryKwh = Number(session.batteryKwhSnapshot) > 0
+      ? Number(session.batteryKwhSnapshot)
+      : (vehicle && Number(vehicle.batteryKwh) > 0 ? Number(vehicle.batteryKwh) : Number(settings.batteryKwh));
+    chargerKw = Number(session.chargerPowerKw) > 0
+      ? Number(session.chargerPowerKw) : Number(settings.chargerKw);
+    lossPct = session.chargingLossPct != null && isFinite(Number(session.chargingLossPct))
+      ? Number(session.chargingLossPct)
+      : lossPctFor(session.location, session.chargeType, null);
+    durationMin = autoEstimateDurationMin(startSoc, targetSoc, batteryKwh, chargerKw, lossPct);
+    auto = durationMin != null;
+  }
+  if (durationMin == null || !(durationMin > 0)) return null;
+  const finishMs = startMs + durationMin * 60000;
+  const now = nowMs != null ? Number(nowMs) : Date.now();
+  const ratio = Math.max(0, Math.min(1, (now - startMs) / (durationMin * 60000)));
+  const soc = startSoc + (targetSoc - startSoc) * ratio;
+  return { session: session, startSoc: startSoc, targetSoc: targetSoc,
+    soc: soc, socRounded: Math.round(soc), durationMin: durationMin,
+    startMs: startMs, finishMs: finishMs,
+    remainingMin: Math.max(0, (finishMs - now) / 60000),
+    active: now >= startMs && now < finishMs, auto: auto,
+    batteryKwh: batteryKwh, chargerKw: chargerKw, lossPct: lossPct };
+}
+function activeChargingEstimate(nowMs) {
+  const vehicle = lowBatteryVehicle();
+  if (!vehicle) return null;
+  const list = sessions
+    .filter((x) => (x.vehicleId || settings.selectedVehicleId) === vehicle.id && !x.endTime)
+    .map((x) => sessionEstimateAt(x, nowMs))
+    .filter((x) => x && x.active)
+    .sort((a, b) => b.startMs - a.startMs);
+  return list.length ? Object.assign({ vehicle: vehicle }, list[0]) : null;
+}
 // Energy view of a saved session, including legacy sessions saved before
 // v3.6 (no snapshot): battery added is derived, consumed is the stored
 // unitsKwh, and it is treated as estimated unless actual units were entered.
@@ -742,6 +820,8 @@ function readForm() {
     endTime: $('endTime').value || null,
     startSoc: numOrNull('startSoc'),
     endSoc: numOrNull('endSoc'),
+    estimatedHours: $('estimatedHours') ? numOrNull('estimatedHours') : null,
+    estimatedMinutes: $('estimatedMinutes') ? numOrNull('estimatedMinutes') : null,
     location: $('location').value,
     provider: $('provider').value || null,
     providerOther: $('provider').value === 'Other' ? $('providerOther').value.trim() : '',
@@ -773,8 +853,18 @@ function validate(v) {
   if (!v.startTime || !isValidTimeStr(v.startTime)) return 'Please enter a valid start time.';
   if (v.endTime && !isValidTimeStr(v.endTime)) return 'Please enter a valid end time.';
   if (v.startSoc == null || !isFinite(v.startSoc) || v.startSoc < 0 || v.startSoc > 100) return 'Start battery % must be a number between 0 and 100.';
-  if ((v.endTime && v.endSoc == null) || (!v.endTime && v.endSoc != null)) {
-    return 'Enter both end time and end battery %, or leave both blank if still charging.';
+  if (v.endTime && v.endSoc == null) {
+    return 'Enter end battery % with end time, or leave end time blank if still charging.';
+  }
+  if (v.estimatedHours != null && (!isFinite(v.estimatedHours) || v.estimatedHours < 0 || v.estimatedHours > 72 || Math.floor(v.estimatedHours) !== v.estimatedHours)) {
+    return 'Estimated time hours must be a whole number from 0 to 72, or leave it blank.';
+  }
+  if (v.estimatedMinutes != null && (!isFinite(v.estimatedMinutes) || v.estimatedMinutes < 0 || v.estimatedMinutes > 59 || Math.floor(v.estimatedMinutes) !== v.estimatedMinutes)) {
+    return 'Estimated time minutes must be a whole number from 0 to 59, or leave it blank.';
+  }
+  if ((v.estimatedHours != null || v.estimatedMinutes != null) &&
+      ((Number(v.estimatedHours) || 0) * 60 + (Number(v.estimatedMinutes) || 0)) <= 0) {
+    return 'Estimated time must be more than 0, or leave both hour and minute blank for auto estimate.';
   }
   if (v.endSoc != null && (!isFinite(v.endSoc) || v.endSoc < 0 || v.endSoc > 100)) return 'End battery % must be a number between 0 and 100.';
   if (v.endSoc != null && v.endSoc <= v.startSoc) return 'End battery % must be more than start battery %.';
@@ -863,6 +953,16 @@ function buildSession(v, existing) {
     carCalibSoc: existing && existing.carCalibSoc != null ? existing.carCalibSoc : null,
     carCalibAt: existing && existing.carCalibAt != null ? existing.carCalibAt : null,
     carCalibTargetSoc: existing && existing.carCalibTargetSoc != null ? existing.carCalibTargetSoc : null,
+    estimatedHours: Object.prototype.hasOwnProperty.call(v, 'estimatedHours')
+      ? (v.estimatedHours != null ? Math.floor(Number(v.estimatedHours)) : null)
+      : (existing && existing.estimatedHours != null ? existing.estimatedHours : null),
+    estimatedMinutes: Object.prototype.hasOwnProperty.call(v, 'estimatedMinutes')
+      ? (v.estimatedMinutes != null ? Math.floor(Number(v.estimatedMinutes)) : null)
+      : (existing && existing.estimatedMinutes != null ? existing.estimatedMinutes : null),
+    estimatedDurationMin: Object.prototype.hasOwnProperty.call(v, 'estimatedHours') || Object.prototype.hasOwnProperty.call(v, 'estimatedMinutes')
+      ? (((Number(v.estimatedHours) || 0) * 60 + (Number(v.estimatedMinutes) || 0)) > 0
+        ? (Number(v.estimatedHours) || 0) * 60 + (Number(v.estimatedMinutes) || 0) : null)
+      : (existing && existing.estimatedDurationMin != null ? existing.estimatedDurationMin : null),
     updatedAt: Date.now()
   };
 }
@@ -886,11 +986,39 @@ function odometerWarning(v) {
     prev.toLocaleString('en-IN') + ' km) — please check for a typing mistake.';
   return '';
 }
+function updateEstimateHint(v) {
+  const hint = $('estimateHint');
+  if (!hint) return;
+  const manual = manualEstimateDurationMin(v);
+  const target = v.endSoc != null ? Number(v.endSoc) : 100;
+  if (manual != null) {
+    hint.textContent = 'Estimated time: ' + fmtEstimateDuration(manual) + ' to reach ' +
+      fmtNum(target) + '%. Home battery oval will increase every 1%.';
+    return;
+  }
+  const vehicle = getVehicle(v.vehicleId) || selectedVehicle();
+  const kwh = vehicle && Number(vehicle.batteryKwh) > 0 ? Number(vehicle.batteryKwh) : Number(settings.batteryKwh);
+  const kw = Number(v.chargerPowerKw) > 0 ? Number(v.chargerPowerKw) : Number(settings.chargerKw);
+  const loss = lossPctFor(v.location, v.chargeType, null);
+  const autoMin = autoEstimateDurationMin(v.startSoc, target, kwh, kw, loss);
+  hint.textContent = autoMin != null
+    ? 'Auto estimate: ' + fmtEstimateDuration(autoMin) + ' to reach ' + fmtNum(target) + '% based on ' + fmtNum(kwh) +
+      ' kWh battery + ' + fmtNum(kw) + ' kW charger (' + fmtNum(loss) + '% charging loss). Enter hr/min to override.'
+    : 'End time and end battery level (%) are optional — add them later if still charging. If estimated time is blank, the app estimates it from battery kWh and charger power.';
+}
 function updatePreview() {
   const v = readForm();
   const box = $('preview');
-  if (v.startSoc == null || v.endSoc == null || !isFinite(v.startSoc) || !isFinite(v.endSoc)) {
+  updateEstimateHint(v);
+  if (v.startSoc == null || !isFinite(v.startSoc)) {
     box.textContent = 'Still charging? Save with start details only, then finish it later.' + odometerWarning(v);
+    return;
+  }
+  if (v.endSoc == null) {
+    const manual = manualEstimateDurationMin(v);
+    box.textContent = (manual != null
+      ? 'Charging estimate: ' + fmtNum(v.startSoc) + '% → 100% in ' + fmtEstimateDuration(manual) + '. '
+      : 'Still charging? Save with start details only, then finish it later. ') + odometerWarning(v);
     return;
   }
   if (v.endSoc <= v.startSoc) {
@@ -1641,6 +1769,8 @@ function resetForm() {
   $('endTime').value = '';
   $('endSoc').value = '';
   $('endSoc').disabled = false;
+  if ($('estimatedHours')) $('estimatedHours').value = '';
+  if ($('estimatedMinutes')) $('estimatedMinutes').value = '';
   providerTouched = false;
   chargeTypeTouched = false;
   pickedLat = null;
@@ -1697,6 +1827,8 @@ function startEdit(id) {
   $('endTime').value = s.endTime || '';
   $('startSoc').value = s.startSoc;
   $('endSoc').value = s.endSoc == null ? '' : s.endSoc;
+  if ($('estimatedHours')) $('estimatedHours').value = s.estimatedHours == null ? '' : s.estimatedHours;
+  if ($('estimatedMinutes')) $('estimatedMinutes').value = s.estimatedMinutes == null ? '' : s.estimatedMinutes;
   $('location').value = s.location;
   providerTouched = true;
   chargeTypeTouched = true;
@@ -1721,7 +1853,7 @@ function startEdit(id) {
   $('saveBtn').textContent = 'Save Changes';
   $('cancelEditBtn').classList.remove('hidden');
   $('formMessage').textContent = '';
-  const existingReminder = s.endSoc == null ? reminderForSession(s.id) : null;
+  const existingReminder = !s.endTime ? reminderForSession(s.id) : null;
   resetReminderForm();
   if (existingReminder) {
     $('reminderEnabled').checked = true;
@@ -1751,7 +1883,7 @@ function ensureAddDefaults() {
   if (!$('startTime').value || !isValidTimeStr($('startTime').value)) $('startTime').value = localTimeStr(d);
 }
 function clearFieldErrors() {
-  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride', 'chargerPowerCustom'].forEach((id) => {
+  ['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'estimatedHours', 'estimatedMinutes', 'reminderCustomMin', 'odometerKm', 'unitsOverride', 'totalCostOverride', 'chargerPowerCustom'].forEach((id) => {
     const el = $(id);
     if (el) { el.classList.remove('field-error'); el.removeAttribute('aria-invalid'); }
   });
@@ -1770,6 +1902,8 @@ function showFormError(err, fieldIdOverride) {
       : /date/i.test(err) ? 'date'
       : /start time/i.test(err) ? 'startTime'
       : /end time/i.test(err) ? 'endTime'
+      : /estimated time hours/i.test(err) ? 'estimatedHours'
+      : /estimated time/i.test(err) ? 'estimatedMinutes'
       : /end battery/i.test(err) ? 'endSoc'
       : /start battery/i.test(err) ? 'startSoc'
       : /odometer/i.test(err) ? 'odometerKm'
@@ -1812,14 +1946,14 @@ $('sessionForm').addEventListener('submit', (e) => {
   clearFieldErrors();
   if (v.locationName) rememberLocation(v.locationName);
   const reminderChoice = readReminderForm();
-  if (reminderChoice.enabled && v.endSoc == null && !reminderChoice.durationMin) {
+  if (reminderChoice.enabled && !v.endTime && !reminderChoice.durationMin) {
     showFormError('Enter reminder minutes (1 to 10080), or turn off Remind me.', 'reminderCustomMin'); return;
   }
   if (editingId != null) {
     const existing = sessions.find((x) => x.id === editingId);
     const updated = buildSession(v, existing);
     sessions = sessions.map((x) => (x.id === editingId ? updated : x));
-    if (updated.endSoc != null || !reminderChoice.enabled) cancelReminder(updated.id);
+    if (updated.endTime || !reminderChoice.enabled) cancelReminder(updated.id);
     else {
       const existingReminder = reminderForSession(updated.id);
       if (!existingReminder || existingReminder.durationMin !== reminderChoice.durationMin ||
@@ -1837,12 +1971,12 @@ $('sessionForm').addEventListener('submit', (e) => {
     const s = buildSession(v, null);
     sessions.push(s);
     let createdReminder = null;
-    if (s.endSoc == null && reminderChoice.enabled && reminderChoice.durationMin) {
+    if (!s.endTime && reminderChoice.enabled && reminderChoice.durationMin) {
       createdReminder = createReminder(s, reminderChoice.durationMin);
     }
     const savedOk4 = saveAllOrWarn();
     scheduleDriveAutoSync();
-    const finished = s.endSoc != null;
+    const finished = !!(s.endSoc != null && s.endTime);
     resetForm();
     renderAll();
     showHomeMessage(!savedOk4 ? SAVE_FAIL_MSG : (finished
@@ -1854,7 +1988,7 @@ $('sessionForm').addEventListener('submit', (e) => {
   }
 });
 $('cancelEditBtn').addEventListener('click', cancelEdit);
-['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'location', 'provider', 'odometerKm',
+['date', 'startTime', 'endTime', 'startSoc', 'endSoc', 'estimatedHours', 'estimatedMinutes', 'location', 'provider', 'odometerKm',
  'unitsOverride', 'totalCostOverride'].forEach((id) => {
   $(id).addEventListener('input', updatePreview);
   $(id).addEventListener('change', updatePreview);
@@ -3190,7 +3324,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.37';
+const APP_VERSION = '3.40';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -3494,7 +3628,8 @@ function buildSessionsCsv(rows) {
     'Note', 'Session ID', 'Updated At',
     'Battery Energy Added (kWh)', 'Electricity Consumed (kWh)',
     'Consumed Is Estimated', 'Battery Capacity Snapshot (kWh)',
-    'Vehicle Snapshot', 'Charging Loss %', 'Units Source', 'Cost Source'
+    'Vehicle Snapshot', 'Charging Loss %', 'Units Source', 'Cost Source',
+    'Estimated Hours', 'Estimated Minutes', 'Estimated Duration (min)'
   ];
   const odoMap = odometerStats();
   const chrono = rows.slice().sort((a, b) =>
@@ -3541,7 +3676,10 @@ function buildSessionsCsv(rows) {
       s.vehicleNameSnapshot || sessionVehicleName(s),
       s.chargingLossPct != null ? s.chargingLossPct : '',
       finished ? (sessionEnergy(s).consumedEstimated ? 'Estimated' : 'Actual meter/bill') : '',
-      finished ? (s.totalCostOverride != null ? 'Actual paid' : 'Estimated') : ''
+      finished ? (s.totalCostOverride != null ? 'Actual paid' : 'Estimated') : '',
+      s.estimatedHours != null ? s.estimatedHours : '',
+      s.estimatedMinutes != null ? s.estimatedMinutes : '',
+      s.estimatedDurationMin != null ? s.estimatedDurationMin : ''
     ].map(csvCell).join(','));
   });
   // BOM so Excel shows special characters correctly; CRLF line endings.
@@ -3873,6 +4011,9 @@ function parseAutoSyncCsvText(text) {
       batteryKwhSnapshot: numOrNull(get('Battery Capacity Snapshot (kWh)')),
       vehicleNameSnapshot: vehicleName,
       chargingLossPct: numOrNull(get('Charging Loss %')),
+      estimatedHours: numOrNull(get('Estimated Hours')),
+      estimatedMinutes: numOrNull(get('Estimated Minutes')),
+      estimatedDurationMin: numOrNull(get('Estimated Duration (min)')),
       batteryAddedKwh: numOrNull(get('Battery Energy Added (kWh)')),
       consumedKwh: numOrNull(get('Electricity Consumed (kWh)')),
       consumedEstimated: String(get('Consumed Is Estimated') || '').trim() === ''
@@ -5536,7 +5677,7 @@ function lowBatteryReading() {
       sig: 'trip|' + t.id + '|' + t.endSoc + '|' + (t.updatedAt || t.createdAt || t.date) });
   });
   sessions.filter((s) => (s.vehicleId || settings.selectedVehicleId) === vehicle.id &&
-    s.endSoc != null).forEach((s) => {
+    s.endSoc != null && s.endTime).forEach((s) => {
     cands.push({ soc: Number(s.endSoc), source: 'Charging', date: s.date,
       time: s.endTime || '',
       ts: Date.parse(s.date + 'T' + (s.endTime || s.startTime || '00:00') + ':00') || 0,
@@ -5583,38 +5724,72 @@ function maybeNotifyLowBattery(reading, limit) {
     return true;
   } catch (e) { return false; }
 }
-// v3.37 Animated Design 2: lightning battery pill on Home, always visible,
-// with remaining range estimate. Tap opens detail (source/date/range/limit).
+// v3.40: lightning battery oval on Home. Active charging estimate fills
+// the oval to the estimated % with yellow left-to-right shine + time left;
+// otherwise v3.37 last-known pill. Tap opens detail.
 var batteryPillDetailOpen = false;
 function renderBatteryPill() {
   const pill = $('batteryPill');
   if (!pill) return;
   const limit = Number(settings.lowBatteryLimitPct) || 20;
-  const reading = lowBatteryReading();
   const text = $('batteryPillText');
-  pill.classList.remove('is-good', 'is-mid', 'is-low', 'is-none');
+  const fill = $('batteryPillFill');
+  const timeLeft = $('batteryPillTimeLeft');
+  pill.classList.remove('is-good', 'is-mid', 'is-low', 'is-none', 'is-charging', 'is-full');
   let detailHtml;
-  if (!reading) {
-    pill.classList.add('is-none');
-    if (text) text.textContent = '--%';
-    pill.setAttribute('aria-label', 'Battery percentage unknown. Tap for details');
-    detailHtml = '<strong>Battery --%</strong><br>No battery entry yet. Add a charging or trip entry and your last known battery will show here.<br>' +
-      'Warning limit <strong>' + esc(limit) + '%</strong>';
-  } else {
+  let estimate = null;
+  try { estimate = activeChargingEstimate(Date.now()); } catch (e) { estimate = null; }
+  if (estimate) {
+    const soc = Math.max(0, Math.min(100, estimate.soc));
+    const socRounded = Math.round(soc);
+    const state = soc <= limit ? 'is-low' : (soc > 50 ? 'is-good' : 'is-mid');
+    pill.classList.add(state, 'is-charging');
+    if (soc >= estimate.targetSoc) pill.classList.add('is-full');
+    if (fill) fill.style.width = soc + '%';
+    if (text) text.textContent = socRounded + '%';
+    const leftText = fmtEstimateDuration(Math.ceil(estimate.remainingMin)) + ' left';
+    if (timeLeft) { timeLeft.textContent = leftText; timeLeft.classList.remove('hidden'); }
+    pill.setAttribute('aria-label', 'Charging estimate ' + socRounded + ' percent, ' + leftText + '. Tap for details');
+    const finish = new Date(estimate.finishMs);
+    const reading = { soc: socRounded, vehicle: estimate.vehicle };
     const rangeKm = lowBatteryRangeKm(reading);
-    const state = reading.soc <= limit ? 'is-low' : (reading.soc > 50 ? 'is-good' : 'is-mid');
-    pill.classList.add(state);
-    if (text) text.textContent = fmtNum(reading.soc) + '% · ' + rangeKm + ' km';
-    pill.setAttribute('aria-label', 'Battery ' + fmtNum(reading.soc) + ' percent, estimated range ' +
-      rangeKm + ' kilometres. Tap for details');
-    const when = fmtDate(reading.date) + (reading.time ? ', ' + fmtTime(reading.time) : '');
-    detailHtml = '<strong>Battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
-      esc(reading.vehicle.name || 'Vehicle') + '<br>' +
+    detailHtml = '<strong>Charging estimate ' + esc(socRounded) + '%</strong> · ' +
+      esc(estimate.vehicle.name || 'Vehicle') + '<br>' +
+      esc(fmtNum(estimate.startSoc)) + '% → ' + esc(fmtNum(estimate.targetSoc)) + '% · ' +
+      '<strong>' + esc(leftText) + '</strong><br>' +
+      'Estimated complete by <strong>' + esc(fmtDate(localDateStr(finish)) + ', ' + fmtTime(localTimeStr(finish))) + '</strong><br>' +
       'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
-      'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
-      'Warning limit <strong>' + esc(limit) + '%</strong>' +
-      (reading.soc <= limit ? ' · <strong>Battery low</strong>' : '') + '<br>' +
-      '<small>Based on your last entry. The app cannot read live car battery directly.</small>';
+      (estimate.auto
+        ? 'Auto estimate based on ' + esc(fmtNum(estimate.batteryKwh)) + ' kWh battery + ' +
+          esc(fmtNum(estimate.chargerKw)) + ' kW charger (' + esc(fmtNum(estimate.lossPct)) + '% charging loss).<br>'
+        : 'Based on your entered estimated time ' + esc(fmtEstimateDuration(estimate.durationMin)) + '.<br>') +
+      '<small>Estimate only. The app cannot read live car battery directly.</small>';
+  } else {
+    if (fill) fill.style.width = '0%';
+    if (timeLeft) { timeLeft.textContent = ''; timeLeft.classList.add('hidden'); }
+    const reading = lowBatteryReading();
+    if (!reading) {
+      pill.classList.add('is-none');
+      if (text) text.textContent = '--%';
+      pill.setAttribute('aria-label', 'Battery percentage unknown. Tap for details');
+      detailHtml = '<strong>Battery --%</strong><br>No battery entry yet. Add a charging or trip entry and your last known battery will show here.<br>' +
+        'Warning limit <strong>' + esc(limit) + '%</strong>';
+    } else {
+      const rangeKm = lowBatteryRangeKm(reading);
+      const state = reading.soc <= limit ? 'is-low' : (reading.soc > 50 ? 'is-good' : 'is-mid');
+      pill.classList.add(state);
+      if (text) text.textContent = fmtNum(reading.soc) + '% · ' + rangeKm + ' km';
+      pill.setAttribute('aria-label', 'Battery ' + fmtNum(reading.soc) + ' percent, estimated range ' +
+        rangeKm + ' kilometres. Tap for details');
+      const when = fmtDate(reading.date) + (reading.time ? ', ' + fmtTime(reading.time) : '');
+      detailHtml = '<strong>Battery ' + esc(fmtNum(reading.soc)) + '%</strong> · ' +
+        esc(reading.vehicle.name || 'Vehicle') + '<br>' +
+        'Estimated remaining range about <strong>' + esc(rangeKm) + ' km</strong> (est.)<br>' +
+        'Last known from ' + esc(reading.source) + ' · ' + esc(when) + '<br>' +
+        'Warning limit <strong>' + esc(limit) + '%</strong>' +
+        (reading.soc <= limit ? ' · <strong>Battery low</strong>' : '') + '<br>' +
+        '<small>Based on your last entry. The app cannot read live car battery directly.</small>';
+    }
   }
   pill.setAttribute('aria-expanded', batteryPillDetailOpen ? 'true' : 'false');
   const detail = $('batteryPillDetail');
@@ -5634,6 +5809,13 @@ if ($('batteryPill')) $('batteryPill').addEventListener('click', () => {
   batteryPillDetailOpen = !batteryPillDetailOpen;
   renderBatteryPill();
 });
+// Keep oval %/time-left current while Home stays open (checks every 30s;
+// displayed % itself changes only when the estimate crosses each 1%).
+setInterval(() => { try { renderBatteryPill(); } catch (e) {} }, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { try { renderBatteryPill(); } catch (e) {} }
+});
+window.addEventListener('focus', () => { try { renderBatteryPill(); } catch (e) {} });
 function renderLowBattery() {
   try { renderBatteryPill(); } catch (e) {}
   const card = $('lowBatteryCard');

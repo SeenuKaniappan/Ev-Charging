@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=337r2">
+<link rel="stylesheet" href="styles.css?v=340">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -61,7 +61,10 @@
       <h1>Hello 👋</h1>
       <p id="carLine" class="car-line">Tata Nexon EV 45 · 45 kWh</p>
     </div>
-    <button type="button" id="batteryPill" class="battery-pill is-none" aria-label="Battery percentage unknown. Tap for details" aria-expanded="false"><span class="battery-pill-bolt" aria-hidden="true">⚡</span><span id="batteryPillText">--%</span></button>
+    <div class="battery-pill-wrap">
+      <button type="button" id="batteryPill" class="battery-pill is-none" aria-label="Battery percentage unknown. Tap for details" aria-expanded="false"><span class="battery-pill-fill" id="batteryPillFill" aria-hidden="true"></span><span class="battery-pill-content"><span class="battery-pill-bolt" aria-hidden="true">⚡</span><span id="batteryPillText">--%</span></span></button>
+      <div id="batteryPillTimeLeft" class="battery-pill-time-left hidden" aria-live="polite"></div>
+    </div>
   </div>
   <section id="batteryPillDetail" class="card battery-pill-detail hidden" aria-live="polite"></section>
   <p id="homeMessage" class="message home-message hidden" role="status"></p>
@@ -138,7 +141,15 @@
           <input type="number" id="endSoc" min="0" max="100" step="1" inputmode="numeric" placeholder="80">
         </label>
       </div>
-      <p class="hint">End time and end battery level (%) are optional — add them later if still charging.</p>
+      <div class="grid2">
+        <label><span class="label-title">Est. time to complete (hr)<span class="label-sub">(optional)</span></span>
+          <input type="number" id="estimatedHours" min="0" max="72" step="1" inputmode="numeric" placeholder="7">
+        </label>
+        <label><span class="label-title">Est. time to complete (min)<span class="label-sub">(optional)</span></span>
+          <input type="number" id="estimatedMinutes" min="0" max="59" step="1" inputmode="numeric" placeholder="30">
+        </label>
+      </div>
+      <p class="hint" id="estimateHint">End time and end battery level (%) are optional — add them later if still charging. If estimated time is blank, the app estimates it from battery kWh and charger power.</p>
       <div class="field-label">Location</div>
       <div class="chips location-chips" role="group" aria-label="Charging location">
         <button type="button" class="chip" data-location-chip="home">🏠 Home</button>
@@ -746,7 +757,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.37</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.40</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -774,6 +785,6 @@
   </div>
 </section>
 
-<script src="script.js?v=337r2"></script>
+<script src="script.js?v=340"></script>
 </body>
 </html>
