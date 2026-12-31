@@ -21,7 +21,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0, electricityBoardName: 'TNEB / TNPDCL', electricityPaymentUrl: 'https://www.tnebnet.org/awp/login' };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0, electricityBoardName: 'TNEB / TNPDCL', electricityPaymentUrl: 'https://www.tnebnet.org/awp/login', electricityAppUrl: '' };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -350,6 +350,10 @@ function sanitizeTripRecord(raw) {
     createdAt: pos(raw.createdAt) || Date.now(),
     updatedAt: pos(raw.updatedAt) || Date.now() };
 }
+function isSafeAppUrl(u) {
+  return !!u && !/\s/.test(u) && /^(https|intent|[a-z][a-z0-9+.-]*):\/\//i.test(u) &&
+    !/^(javascript|data|file|vbscript):/i.test(u);
+}
 function sanitizeSettingsRecord(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = Object.assign({}, DEFAULT_SETTINGS, src);
@@ -403,6 +407,10 @@ function sanitizeSettingsRecord(raw) {
     ? src.electricityBoardName.trim().slice(0, 80) : DEFAULT_SETTINGS.electricityBoardName;
   out.electricityPaymentUrl = typeof src.electricityPaymentUrl === 'string' && /^https:\/\/[^\s]+$/i.test(src.electricityPaymentUrl.trim())
     ? src.electricityPaymentUrl.trim().slice(0, 500) : DEFAULT_SETTINGS.electricityPaymentUrl;
+  // v3.49 optional app link: blank = auto (official TNEB app). Allow
+  // https / intent / app schemes, never script-bearing schemes.
+  out.electricityAppUrl = typeof src.electricityAppUrl === 'string' && isSafeAppUrl(src.electricityAppUrl.trim())
+    ? src.electricityAppUrl.trim().slice(0, 500) : '';
   return out;
 }
 function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
@@ -2547,6 +2555,7 @@ function fillSettings() {
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
   if ($('electricityBoardName')) $('electricityBoardName').value = settings.electricityBoardName || DEFAULT_SETTINGS.electricityBoardName;
   if ($('electricityPaymentUrl')) $('electricityPaymentUrl').value = settings.electricityPaymentUrl || DEFAULT_SETTINGS.electricityPaymentUrl;
+  if ($('electricityAppUrl')) $('electricityAppUrl').value = settings.electricityAppUrl || '';
   syncPayElectricityBtn();
   try { syncLowBatterySettings(); } catch (e) {}
   syncCarFields();
@@ -2603,6 +2612,11 @@ $('settingsForm').addEventListener('submit', (e) => {
     $('settingsMessage').textContent = 'Petrol price and mileage must be more than 0.'; return; }
   const boardName = $('electricityBoardName') ? $('electricityBoardName').value.trim().slice(0, 80) : '';
   const paymentUrl = $('electricityPaymentUrl') ? $('electricityPaymentUrl').value.trim() : '';
+  const appUrl = $('electricityAppUrl') ? $('electricityAppUrl').value.trim() : '';
+  if (appUrl && !isSafeAppUrl(appUrl)) {
+    $('settingsMessage').textContent = 'Electricity app link looks invalid — use an https/app link, or leave it blank for the official TNEB app.';
+    return;
+  }
   if (paymentUrl && !/^https:\/\/[^\s]+$/i.test(paymentUrl)) {
     $('settingsMessage').textContent = 'Electricity payment link must start with https:// — please check it, or leave it blank for the TNEB default.';
     return;
@@ -2625,7 +2639,8 @@ $('settingsForm').addEventListener('submit', (e) => {
     customCarName: selectedModel === CUSTOM_MODEL ? customName : (settings.customCarName || ''),
     carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel,
     electricityBoardName: boardName || DEFAULT_SETTINGS.electricityBoardName,
-    electricityPaymentUrl: paymentUrl || DEFAULT_SETTINGS.electricityPaymentUrl
+    electricityPaymentUrl: paymentUrl || DEFAULT_SETTINGS.electricityPaymentUrl,
+    electricityAppUrl: appUrl
   });
   updateSelectedVehicleFromLegacy();
   // Per-vehicle petrol mileage (QA-317-01): blank clears the override and
@@ -3600,17 +3615,36 @@ window.EVStations = { haversineKm, parseStation, stationConnectors, stationClass
 
 resetForm();
 
-// Pay Electricity Bill (v3.48): Home hero button opens the official
-// electricity board payment page in a new tab. Link/board come from
-// Settings (https only, sanitized); no credentials are stored or sent.
+// Pay Electricity Bill (v3.49): try the electricity board mobile app
+// first, fall back to the saved web payment link if this page is still
+// visible after a short wait (app not installed / did not open).
+// No published TNEB deep-link scheme was found: Android uses an intent
+// for the official package com.tneb.tangedco, iPhone uses the official
+// App Store page (shows Open if installed). Settings app link overrides.
+function defaultElectricityAppUrl() {
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return 'intent://#Intent;package=com.tneb.tangedco;end';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'https://apps.apple.com/in/app/tneb-mobile-app-official/id1289553490';
+  return '';
+}
 function syncPayElectricityBtn() {
   const note = $('payElectricityNote');
-  if (note) note.textContent = 'Opens ' + (settings.electricityBoardName || DEFAULT_SETTINGS.electricityBoardName) + ' official payment';
+  if (note) note.textContent = 'Opens ' + (settings.electricityBoardName || DEFAULT_SETTINGS.electricityBoardName) + ' app, else website';
 }
 if ($('payElectricityBtn')) $('payElectricityBtn').addEventListener('click', () => {
-  const url = /^https:\/\/[^\s]+$/i.test(String(settings.electricityPaymentUrl || '').trim())
+  const webUrl = /^https:\/\/[^\s]+$/i.test(String(settings.electricityPaymentUrl || '').trim())
     ? String(settings.electricityPaymentUrl).trim() : DEFAULT_SETTINGS.electricityPaymentUrl;
-  window.open(url, '_blank', 'noopener');
+  const savedApp = String(settings.electricityAppUrl || '').trim();
+  const appUrl = isSafeAppUrl(savedApp) ? savedApp : defaultElectricityAppUrl();
+  if (!appUrl) { window.open(webUrl, '_blank', 'noopener'); return; }
+  let appOpened = false;
+  const onHide = () => { if (document.visibilityState === 'hidden') appOpened = true; };
+  document.addEventListener('visibilitychange', onHide);
+  window.location.href = appUrl;
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', onHide);
+    if (!appOpened && document.visibilityState !== 'hidden') window.location.href = webUrl;
+  }, 1600);
 });
 syncPayElectricityBtn();
 
@@ -3640,7 +3674,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.48';
+const APP_VERSION = '3.49';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 

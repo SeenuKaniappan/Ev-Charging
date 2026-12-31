@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=348">
+<link rel="stylesheet" href="styles.css?v=349">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -100,7 +100,7 @@
       <strong id="heroCost">₹0</strong><span id="statCost" class="hidden">₹0</span><span id="statSplit" class="hidden"></span>
       <span id="heroMeta">0 units · 0 sessions</span>
       <button type="button" id="payElectricityBtn" class="pay-electricity-btn">💡 Pay Electricity Bill ↗</button>
-      <small class="pay-electricity-note" id="payElectricityNote">Opens TNEB / TNPDCL official payment</small>
+      <small class="pay-electricity-note" id="payElectricityNote">Opens TNEB / TNPDCL app, else website</small>
       <span class="hero-bolt" aria-hidden="true">⚡</span>
     </div>
     <div class="home-actions">
@@ -713,7 +713,7 @@
       </div>
       <p class="hint">Used only for the Savings vs petrol estimate. Defaults: petrol ₹105/litre, car 15 km/litre, scooter/bike 45 km/litre. Leave the selected-vehicle mileage blank to use the car or scooter/bike mileage above; type a value only if this one vehicle is different, and clear it to go back to the default. All-vehicles savings are added vehicle by vehicle.</p>
       <h3>💡 Electricity bill payment</h3>
-      <p class="hint">The Pay Electricity Bill button on Home opens this payment page in a new tab. Log in safely on the official site — this app never asks for or stores your electricity account password or consumer number. Other states: change the board name and link to your electricity board.</p>
+      <p class="hint">The Pay Electricity Bill button on Home tries the board mobile app first, then this payment website if the app does not open. Log in safely on the official site — this app never asks for or stores your electricity account password or consumer number. Other states: change the board name and link to your electricity board.</p>
       <div class="grid2">
         <label>Electricity board name
           <input type="text" id="electricityBoardName" maxlength="80" placeholder="TNEB / TNPDCL" autocomplete="off">
@@ -722,6 +722,9 @@
           <input type="url" id="electricityPaymentUrl" maxlength="500" placeholder="https://www.tnebnet.org/awp/login" autocomplete="off" inputmode="url">
         </label>
       </div>
+      <label>App link (optional — blank = official TNEB app)
+        <input type="text" id="electricityAppUrl" maxlength="500" placeholder="Blank = official TNEB app first" autocomplete="off" inputmode="url">
+      </label>
       <label>Meter reading (units, optional)
         <input type="number" id="meterReading" min="0" step="0.1" inputmode="decimal" placeholder="Optional">
       </label>
@@ -814,7 +817,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.48</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.49</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -842,6 +845,6 @@
   </div>
 </section>
 
-<script src="script.js?v=348"></script>
+<script src="script.js?v=349"></script>
 </body>
 </html>
