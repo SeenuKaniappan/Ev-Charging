@@ -340,6 +340,7 @@ function sanitizeTripRecord(raw) {
     fromPlace: String(raw.fromPlace || '').slice(0, 120),
     toPlace: String(raw.toPlace || '').slice(0, 120),
     purpose: TRIP_PURPOSES.includes(raw.purpose) ? raw.purpose : '',
+    tripType: raw.tripType === 'round' ? 'round' : 'oneway',
     startOdometerKm: startOdo, endOdometerKm: endOdo,
     startSoc: startSoc, endSoc: endSoc, chargedDuringPct: charged,
     notes: String(raw.notes || '').slice(0, 500),
@@ -3607,7 +3608,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.46';
+const APP_VERSION = '3.47';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -6125,6 +6126,9 @@ syncLocationChips();
 let editingTripId = null;
 let tripPreferredVehicleId = null;
 let tripPurpose = '';
+let tripType = 'oneway'; // v3.47
+let tripLastRouteKm = null;
+let tripEndOdoUserEdited = false;
 function tripCalc(t) {
   const v = getVehicle(t.vehicleId);
   const batteryKwh = t.batteryKwhSnapshot || (v && v.batteryKwh) || settings.batteryKwh || 45;
@@ -6177,14 +6181,18 @@ function tripCardHtml(t) {
   const c = tripCalc(t);
   const v = getVehicle(t.vehicleId);
   const route = (t.fromPlace || t.toPlace)
-    ? esc(t.fromPlace || '—') + ' → ' + esc(t.toPlace || '—') : 'Trip';
+    ? esc(t.fromPlace || '—') + ' → ' + esc(t.toPlace || '—') +
+      (t.tripType === 'round' && t.fromPlace ? ' → ' + esc(t.fromPlace) : '') : 'Trip';
   const odo = (n) => Number(n).toLocaleString('en-IN');
   return '<div class="trip-card">' +
     '<div class="trip-card-head"><div class="trip-card-title">' +
       '<strong>🛣️ ' + route + '</strong>' +
       '<small>' + fmtDate(t.date) + (t.purpose ? ' · ' + esc(t.purpose) : '') + '</small>' +
       (v ? '<small>' + esc(v.name) + '</small>' : '') + '</div>' +
+      '<div class="trip-badges">' +
+      (t.tripType === 'round' ? '<span class="trip-round-badge">🔄 Round trip</span>' : '') +
       (t.purpose ? '<span class="trip-purpose-badge">' + esc(t.purpose) + '</span>' : '') +
+      '</div>' +
     '</div>' +
     '<div class="trip-stat-grid">' +
       '<div><span>Distance</span><strong>' + fmtNum(c.distanceKm) + ' km</strong></div>' +
@@ -6250,8 +6258,50 @@ function syncTripPetrolNote() {
   $('tripPetrolNote').classList.toggle('hidden', isChargeableVehicle(v));
 }
 function syncTripPurposeChips() {
-  document.querySelectorAll('[data-trip-purpose]').forEach((btn) =>
+  document.querySelectorAll('[data-trip-type]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    tripType = btn.getAttribute('data-trip-type') === 'round' ? 'round' : 'oneway';
+    syncTripTypeChips();
+    if (applyTripRouteKm()) {
+      const totalKm = Math.round(tripLastRouteKm * (tripType === 'round' ? 2 : 1) * 10) / 10;
+      $('tripRouteMsg').textContent = (tripType === 'round' ? 'Round trip' : 'One way') +
+        ' distance: ' + fmtNum(totalKm) + ' km. End odometer updated — correct it to your actual reading if different.';
+    }
+    updateTripPreview();
+  }));
+['tripFrom','tripTo'].forEach((id) => {
+  if ($(id)) $(id).addEventListener('input', syncTripRouteBtnLabel);
+});
+if ($('tripEndOdo')) $('tripEndOdo').addEventListener('input', () => { tripEndOdoUserEdited = true; });
+document.querySelectorAll('[data-trip-purpose]').forEach((btn) =>
     btn.classList.toggle('active', btn.getAttribute('data-trip-purpose') === tripPurpose));
+}
+function syncTripTypeChips() {
+  document.querySelectorAll('[data-trip-type]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-trip-type') === tripType));
+  syncTripRouteBtnLabel();
+}
+function syncTripRouteBtnLabel() {
+  const btn = $('tripRouteBtn'); if (!btn) return;
+  const from = $('tripFrom').value.trim(), to = $('tripTo').value.trim();
+  if (from && to) {
+    btn.textContent = '📍 Calculate distance: ' + from + ' → ' + to +
+      (tripType === 'round' ? ' → ' + from : '');
+  } else {
+    btn.textContent = tripType === 'round'
+      ? '📍 Calculate round trip distance (From → To → From)'
+      : '📍 Calculate distance from From → To';
+  }
+}
+function applyTripRouteKm() {
+  // Fill end odometer from last calculated route. Never overwrite a
+  // value the user typed themselves; actual odometer always wins.
+  if (tripLastRouteKm == null || tripEndOdoUserEdited) return false;
+  const startOdo = Number($('tripStartOdo').value);
+  if (!isFinite(startOdo) || $('tripStartOdo').value === '') return false;
+  const totalKm = Math.round(tripLastRouteKm * (tripType === 'round' ? 2 : 1) * 10) / 10;
+  $('tripEndOdo').value = Math.round(startOdo + totalKm);
+  return true;
 }
 function updateTripPreview() {
   const el = $('tripPreview');
@@ -6271,7 +6321,7 @@ function readTripForm(previewOnly) {
   const num = (id) => $(id).value === '' ? null : Number($(id).value);
   const t = { vehicleId: $('tripVehicle').value, date: $('tripDate').value,
     fromPlace: $('tripFrom').value.trim(), toPlace: $('tripTo').value.trim(),
-    purpose: tripPurpose, startOdometerKm: num('tripStartOdo'),
+    purpose: tripPurpose, tripType: tripType, startOdometerKm: num('tripStartOdo'),
     endOdometerKm: num('tripEndOdo'), startSoc: num('tripStartSoc'),
     endSoc: num('tripEndSoc'), chargedDuringPct: num('tripCharged') || 0,
     notes: $('tripNotes').value.trim(),
@@ -6301,8 +6351,12 @@ function openTripForm(editId) {
   $('tripFrom').value = t ? t.fromPlace : (lastTrip ? (lastTrip.toPlace || '') : '');
   $('tripTo').value = t ? t.toPlace : '';
   tripPurpose = t ? (t.purpose || '') : (lastTrip ? (lastTrip.purpose || '') : '');
+  tripType = t && t.tripType === 'round' ? 'round' : 'oneway';
+  tripLastRouteKm = null;
+  tripEndOdoUserEdited = !!t;
   if ($('tripRouteMsg')) $('tripRouteMsg').textContent = '';
   syncTripPurposeChips();
+  syncTripTypeChips();
   if (t) {
     $('tripStartOdo').value = t.startOdometerKm;
     $('tripStartSoc').value = t.startSoc;
@@ -6334,14 +6388,14 @@ function deleteTrip(id) {
   $('tripsMessage').textContent = ok ? 'Trip deleted.' : SAVE_FAIL_MSG;
 }
 function buildTripsCsv() {
-  const header = ['Date','Vehicle','From','To','Purpose','Start Odometer (km)','End Odometer (km)',
+  const header = ['Date','Vehicle','From','To','Purpose','Trip Type','Start Odometer (km)','End Odometer (km)',
     'Distance (km)','Start Battery %','End Battery %','Charged During Trip %','Battery Used %',
     'Battery Used (kWh)','Refill Units Est.','Rate (INR/unit)','Estimated Cost (INR)',
     'Cost per Km (INR)','Km per 1%','Notes','Trip ID','Updated At'];
   const lines = [header.map(csvCell).join(',')];
   sortedTrips().slice().reverse().forEach((t) => {
     const c = tripCalc(t); const v = getVehicle(t.vehicleId);
-    lines.push([t.date, v ? v.name : '', t.fromPlace, t.toPlace, t.purpose,
+    lines.push([t.date, v ? v.name : '', t.fromPlace, t.toPlace, t.purpose, t.tripType === 'round' ? 'Round trip' : 'One way',
       t.startOdometerKm, t.endOdometerKm, c.distanceKm, t.startSoc, t.endSoc,
       t.chargedDuringPct || 0, c.batteryUsedPct, c.batteryUsedKwh, c.refillUnits,
       c.rate, c.estCost, c.costPerKm, c.kmPerPercent, t.notes, t.id,
@@ -6374,7 +6428,8 @@ async function calculateTripRouteDistance() {
   if (!from || !to) { msg.textContent = 'Enter both From and To places first.'; return; }
   const btn = $('tripRouteBtn');
   btn.disabled = true;
-  msg.textContent = 'Finding route ' + from + ' → ' + to + '…';
+  msg.textContent = 'Finding route ' + from + ' → ' + to +
+    (tripType === 'round' ? ' → ' + from : '') + '…';
   try {
     const a = await geocodePlace(from);
     if (!a) { msg.textContent = 'Could not find "' + from + '". Check the place name or enter end odometer manually.'; return; }
@@ -6390,16 +6445,21 @@ async function calculateTripRouteDistance() {
       return;
     }
     const km = Math.round(route.distance / 100) / 10;
-    const startOdo = Number($('tripStartOdo').value);
-    if (isFinite(startOdo) && $('tripStartOdo').value !== '') {
-      $('tripEndOdo').value = Math.round(startOdo + km);
-      msg.textContent = 'Estimated route distance: ' + fmtNum(km) + ' km (' + a.name +
-        ' → ' + b.name + '). End odometer filled as start + ' + fmtNum(km) +
+    tripLastRouteKm = km;
+    const totalKm = Math.round(km * (tripType === 'round' ? 2 : 1) * 10) / 10;
+    const routeText = a.name + ' → ' + b.name + (tripType === 'round' ? ' → ' + a.name : '');
+    const distText = tripType === 'round'
+      ? 'Estimated round trip distance: ' + fmtNum(totalKm) + ' km (' + fmtNum(km) +
+        ' km x 2, ' + routeText + ').'
+      : 'Estimated route distance: ' + fmtNum(km) + ' km (' + routeText + ').';
+    if (tripEndOdoUserEdited) {
+      msg.textContent = distText + ' Your typed end odometer is kept — actual odometer wins.';
+    } else if (applyTripRouteKm()) {
+      msg.textContent = distText + ' End odometer filled as start + ' + fmtNum(totalKm) +
         ' km — please correct it to your actual reading if different.';
     } else {
-      msg.textContent = 'Estimated route distance: ' + fmtNum(km) + ' km (' + a.name +
-        ' → ' + b.name + '). Enter start odometer, then end odometer = start + ' +
-        fmtNum(km) + ' km.';
+      msg.textContent = distText + ' Enter start odometer, then end odometer = start + ' +
+        fmtNum(totalKm) + ' km.';
     }
     updateTripPreview();
   } catch (e) {

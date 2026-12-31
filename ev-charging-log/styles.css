@@ -425,3 +425,10 @@ button.dash-panel{cursor:pointer;width:100%}
 .dash-health-lines{color:var(--muted);font-size:13px;line-height:1.65}
 .dash-insight{background:#0b3b2e;border:1px solid #1f7a5c;border-radius:14px;padding:12px 14px;margin:14px 0 6px;font-weight:700;line-height:1.5}
 @media (max-width:380px){.savings-half strong,.month-half strong{font-size:22px}.dash-stat strong{font-size:20px}}
+
+/* v3.47: Round trip option */
+.trip-type-chips{flex-wrap:nowrap}
+.trip-type-chips .chip{flex:1 1 0;min-width:0;padding:12px 6px}
+.trip-round-badge{flex:0 0 auto;background:var(--green);color:#fff;border-radius:99px;padding:4px 10px;font-size:12px;font-weight:800}
+.trip-card-title{flex:1 1 auto}
+.trip-badges{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto}

@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=346">
+<link rel="stylesheet" href="styles.css?v=347">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -426,6 +426,11 @@
         <label>From (optional)<input type="text" id="tripFrom" placeholder="e.g. Kanchipuram" autocomplete="off"></label>
         <label>To (optional)<input type="text" id="tripTo" placeholder="e.g. Chennai" autocomplete="off"></label>
       </div>
+      <div class="field-label">Trip type</div>
+      <div class="chips trip-type-chips" role="group" aria-label="Trip type">
+        <button type="button" class="chip active" data-trip-type="oneway">One way →</button>
+        <button type="button" class="chip" data-trip-type="round">🔄 Round trip</button>
+      </div>
       <button type="button" id="tripRouteBtn" class="secondary">📍 Calculate distance from From → To</button>
       <p class="hint" id="tripRouteMsg" aria-live="polite"></p>
       <p class="hint">Only the place names you type are sent to OpenStreetMap to find the route. No GPS tracking. Route distance is estimated — your actual odometer reading wins, please correct it if needed.</p>
@@ -797,7 +802,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.46</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.47</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -825,6 +830,6 @@
   </div>
 </section>
 
-<script src="script.js?v=346"></script>
+<script src="script.js?v=347"></script>
 </body>
 </html>
