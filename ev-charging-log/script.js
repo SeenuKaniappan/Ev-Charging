@@ -21,7 +21,7 @@ function storageRemove(key) {
   delete memoryStore[key];
   try { localStorage.removeItem(key); } catch (e) { storagePersistent = false; }
 }
-const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0 };
+const DEFAULT_SETTINGS = { batteryKwh: 45, homeTariff: 15, outsideTariff: 15, chargerKw: 3.3, meterReading: '', vehicleType: 'car', carModel: 'Tata Nexon EV 45', carName: 'Tata Nexon EV 45', customCarName: '', chargingLossAcPct: 10, chargingLossDcPct: 5, petrolPriceInr: 105, petrolMileageKmL: 15, petrolCarMileageKmL: 15, petrolTwoWheelerMileageKmL: 45, lowBatteryEnabled: true, lowBatteryLimitPct: 20, lowBatteryNotify: true, lowBatteryRemind2h: true, lowBatteryDismissedSig: '', lowBatteryNotifiedSig: '', lowBatteryNotifiedAt: 0, electricityBoardName: 'TNEB / TNPDCL', electricityPaymentUrl: 'https://www.tnebnet.org/awp/login' };
 // Major EV car models sold worldwide: [brand, [[model name, battery kWh], ...]]
 // Battery figures are the commonly published nominal pack sizes.
 const EV_MODELS = [
@@ -397,6 +397,12 @@ function sanitizeSettingsRecord(raw) {
   out.lowBatteryDismissedSig = typeof src.lowBatteryDismissedSig === 'string' ? src.lowBatteryDismissedSig.slice(0, 200) : '';
   out.lowBatteryNotifiedSig = typeof src.lowBatteryNotifiedSig === 'string' ? src.lowBatteryNotifiedSig.slice(0, 200) : '';
   out.lowBatteryNotifiedAt = isFinite(Number(src.lowBatteryNotifiedAt)) && Number(src.lowBatteryNotifiedAt) > 0 ? Number(src.lowBatteryNotifiedAt) : 0;
+  // Electricity bill payment (v3.48): board name + https payment link only.
+  // No password/consumer number is ever stored. Old data gets defaults.
+  out.electricityBoardName = typeof src.electricityBoardName === 'string' && src.electricityBoardName.trim()
+    ? src.electricityBoardName.trim().slice(0, 80) : DEFAULT_SETTINGS.electricityBoardName;
+  out.electricityPaymentUrl = typeof src.electricityPaymentUrl === 'string' && /^https:\/\/[^\s]+$/i.test(src.electricityPaymentUrl.trim())
+    ? src.electricityPaymentUrl.trim().slice(0, 500) : DEFAULT_SETTINGS.electricityPaymentUrl;
   return out;
 }
 function vehicleIcon(type) { return type === 'scooter' ? '🛵' : (type === 'bike' ? '🏍️' : '🚗'); }
@@ -2539,6 +2545,9 @@ function fillSettings() {
       'Blank = type default (' + fmtNum(petrolMileageForVehicle(sv0)) + ' km/litre)';
   }
   $('meterReading').value = settings.meterReading == null ? '' : settings.meterReading;
+  if ($('electricityBoardName')) $('electricityBoardName').value = settings.electricityBoardName || DEFAULT_SETTINGS.electricityBoardName;
+  if ($('electricityPaymentUrl')) $('electricityPaymentUrl').value = settings.electricityPaymentUrl || DEFAULT_SETTINGS.electricityPaymentUrl;
+  syncPayElectricityBtn();
   try { syncLowBatterySettings(); } catch (e) {}
   syncCarFields();
 }
@@ -2592,6 +2601,12 @@ $('settingsForm').addEventListener('submit', (e) => {
       !isFinite(petrolTwoMileage) || petrolTwoMileage <= 0 ||
       (petrolVehicleMileage != null && (!isFinite(petrolVehicleMileage) || petrolVehicleMileage <= 0))) {
     $('settingsMessage').textContent = 'Petrol price and mileage must be more than 0.'; return; }
+  const boardName = $('electricityBoardName') ? $('electricityBoardName').value.trim().slice(0, 80) : '';
+  const paymentUrl = $('electricityPaymentUrl') ? $('electricityPaymentUrl').value.trim() : '';
+  if (paymentUrl && !/^https:\/\/[^\s]+$/i.test(paymentUrl)) {
+    $('settingsMessage').textContent = 'Electricity payment link must start with https:// — please check it, or leave it blank for the TNEB default.';
+    return;
+  }
   const customName = $('customCarName').value.trim();
   settings = Object.assign({}, settings, {
     vehicleType: $('vehicleType').value || settings.vehicleType || 'car',
@@ -2608,7 +2623,9 @@ $('settingsForm').addEventListener('submit', (e) => {
     petrolTwoWheelerMileageKmL: petrolTwoMileage,
     carModel: selectedModel,
     customCarName: selectedModel === CUSTOM_MODEL ? customName : (settings.customCarName || ''),
-    carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel
+    carName: selectedModel === CUSTOM_MODEL ? (customName || 'Custom / Other') : selectedModel,
+    electricityBoardName: boardName || DEFAULT_SETTINGS.electricityBoardName,
+    electricityPaymentUrl: paymentUrl || DEFAULT_SETTINGS.electricityPaymentUrl
   });
   updateSelectedVehicleFromLegacy();
   // Per-vehicle petrol mileage (QA-317-01): blank clears the override and
@@ -2619,6 +2636,7 @@ $('settingsForm').addEventListener('submit', (e) => {
   const savedOk8 = saveAllOrWarn();
   scheduleDriveAutoSync();
   $('settingsMessage').textContent = !savedOk8 ? SAVE_FAIL_MSG : 'Settings saved. Already-saved sessions keep their original cost.';
+  syncPayElectricityBtn();
   updatePreview();
   renderAll();
 });
@@ -3582,6 +3600,20 @@ window.EVStations = { haversineKm, parseStation, stationConnectors, stationClass
 
 resetForm();
 
+// Pay Electricity Bill (v3.48): Home hero button opens the official
+// electricity board payment page in a new tab. Link/board come from
+// Settings (https only, sanitized); no credentials are stored or sent.
+function syncPayElectricityBtn() {
+  const note = $('payElectricityNote');
+  if (note) note.textContent = 'Opens ' + (settings.electricityBoardName || DEFAULT_SETTINGS.electricityBoardName) + ' official payment';
+}
+if ($('payElectricityBtn')) $('payElectricityBtn').addEventListener('click', () => {
+  const url = /^https:\/\/[^\s]+$/i.test(String(settings.electricityPaymentUrl || '').trim())
+    ? String(settings.electricityPaymentUrl).trim() : DEFAULT_SETTINGS.electricityPaymentUrl;
+  window.open(url, '_blank', 'noopener');
+});
+syncPayElectricityBtn();
+
 // Settings + Support live on the Settings screen.
 $('settingsBtn').addEventListener('click', () => { fillSettings(); showScreen('settings'); });
 
@@ -3608,7 +3640,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.47';
+const APP_VERSION = '3.48';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
