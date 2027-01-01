@@ -1644,6 +1644,18 @@ function renderHomeSavings(monthT) {
   if ($('homeMonthLabel')) $('homeMonthLabel').textContent =
     monthName(viewYear, viewMonth).toUpperCase();
   if ($('homeMonthValue')) $('homeMonthValue').textContent = fmtMoney(monthT.cost);
+  // v3.52 Design D: green monthly card also shows carpool received for
+  // the selected month and Net = charging cost - carpool received.
+  // Display only: hero total cost and savings calculations unchanged.
+  try {
+    const cp = carpoolMonthSummary(viewYear, viewMonth);
+    const net = round2(monthT.cost - cp.received);
+    if ($('homeMonthCarpool')) $('homeMonthCarpool').textContent = '−' + fmtMoney(cp.received);
+    if ($('homeMonthNet')) $('homeMonthNet').textContent =
+      net < 0 ? '+' + fmtMoney(-net) : fmtMoney(net);
+    if ($('homeMonthNetWord')) $('homeMonthNetWord').textContent =
+      net < 0 ? 'extra received 🎉' : (net > 0 ? 'to pay' : 'fully covered ✓');
+  } catch (e) {}
   if ($('homeMonthSub')) $('homeMonthSub').textContent = monthT.costPerKm != null
     ? fmtMoney(monthT.costPerKm) + '/km' + (monthT.kmSource === 'trips' ? ' · from Trips' : '')
     : 'Add km to see cost/km';
@@ -3721,7 +3733,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.51';
+const APP_VERSION = '3.52';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 

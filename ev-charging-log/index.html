@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=351">
+<link rel="stylesheet" href="styles.css?v=352">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -89,9 +89,13 @@
         <strong id="homeSavingsValue">₹0</strong>
         <span id="homeSavingsSub">Add a trip to see savings</span>
       </button>
-      <button type="button" class="month-half" id="homeMonthCard" aria-label="This month charging cost. Tap to open dashboard">
+      <button type="button" class="month-half" id="homeMonthCard" aria-label="Monthly charging cost and carpool received. Tap to open dashboard">
         <small id="homeMonthLabel">THIS MONTH</small>
-        <strong id="homeMonthValue">₹0</strong>
+        <span class="month-line"><span>Cost</span><b id="homeMonthValue">₹0</b></span>
+        <span class="month-line"><span>🚗 Carpool</span><b class="month-carpool-amt" id="homeMonthCarpool">−₹0</b></span>
+        <span class="month-divider"></span>
+        <span class="month-line month-net-line"><span>Net</span><b id="homeMonthNet">₹0</b></span>
+        <span class="month-net-word" id="homeMonthNetWord">to pay</span>
         <span id="homeMonthSub">—/km</span>
       </button>
     </div>
@@ -879,7 +883,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.51</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.52</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -907,6 +911,6 @@
   </div>
 </section>
 
-<script src="script.js?v=351"></script>
+<script src="script.js?v=352"></script>
 </body>
 </html>
