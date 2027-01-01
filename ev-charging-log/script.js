@@ -350,6 +350,39 @@ function sanitizeTripRecord(raw) {
     createdAt: pos(raw.createdAt) || Date.now(),
     updatedAt: pos(raw.updatedAt) || Date.now() };
 }
+const CARPOOL_STATUSES = ['received','partial','pending'];
+const CARPOOL_PAYMENT_MODES = ['upi','cash','other'];
+function sanitizeCarpoolRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isValidDateStr(raw.date)) return null;
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v)) ? null : Number(v));
+  const seats = num(raw.seats);
+  const amountPerPerson = num(raw.amountPerPerson);
+  const amountReceived = num(raw.amountReceived);
+  if (seats == null || Math.floor(seats) !== seats || seats < 1 || seats > 20) return null;
+  if (amountPerPerson == null || amountPerPerson < 0) return null;
+  if (amountReceived == null || amountReceived < 0) return null;
+  const totalRaw = num(raw.totalExpected);
+  const totalExpected = totalRaw != null && totalRaw >= 0
+    ? Math.round(totalRaw * 100) / 100
+    : Math.round(seats * amountPerPerson * 100) / 100;
+  const id = (typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id)) ? raw.id : null;
+  const vehicleId = (typeof raw.vehicleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.vehicleId)) ? raw.vehicleId : null;
+  const pos = (v) => (num(v) != null && num(v) > 0 ? num(v) : null);
+  return { id: id, vehicleId: vehicleId, date: raw.date,
+    tripType: raw.tripType === 'round' ? 'round' : 'oneway',
+    fromPlace: String(raw.fromPlace || '').slice(0, 120),
+    toPlace: String(raw.toPlace || '').slice(0, 120),
+    seats: seats,
+    amountPerPerson: Math.round(amountPerPerson * 100) / 100,
+    totalExpected: totalExpected,
+    amountReceived: Math.round(amountReceived * 100) / 100,
+    paymentMode: CARPOOL_PAYMENT_MODES.includes(raw.paymentMode) ? raw.paymentMode : 'other',
+    status: CARPOOL_STATUSES.includes(raw.status) ? raw.status : 'pending',
+    note: String(raw.note || '').slice(0, 500),
+    createdAt: pos(raw.createdAt) || Date.now(),
+    updatedAt: pos(raw.updatedAt) || Date.now() };
+}
 function isSafeAppUrl(u) {
   return !!u && !/\s/.test(u) && /^(https|intent|[a-z][a-z0-9+.-]*):\/\//i.test(u) &&
     !/^(javascript|data|file|vbscript):/i.test(u);
@@ -392,6 +425,8 @@ function sanitizeSettingsRecord(raw) {
   out.garageRecords = sanitizeGarageList(src.garageRecords, sanitizeGarageRecord, 'garage-record');
   out.garageDocuments = sanitizeGarageList(src.garageDocuments, sanitizeGarageDocument, 'garage-doc');
   out.trips = sanitizeGarageList(src.trips, sanitizeTripRecord, 'trip');
+  // Carpool (v3.50). Old data without carpools gets an empty list.
+  out.carpools = sanitizeGarageList(src.carpools, sanitizeCarpoolRecord, 'carpool');
   // Low battery warning (v3.36)
   out.lowBatteryEnabled = src.lowBatteryEnabled !== false;
   out.lowBatteryLimitPct = isFinite(Number(src.lowBatteryLimitPct)) && Number(src.lowBatteryLimitPct) >= 1 && Number(src.lowBatteryLimitPct) <= 99
@@ -434,6 +469,7 @@ function ensureVehicles(s) {
   if (!Array.isArray(s.garageRecords)) s.garageRecords = [];
   if (!Array.isArray(s.garageDocuments)) s.garageDocuments = [];
   if (!Array.isArray(s.trips)) s.trips = [];
+  if (!Array.isArray(s.carpools)) s.carpools = [];
   const defaults = s.vehicles.filter((v) => v.isDefault);
   if (!defaults.length) {
     const d = s.vehicles.find((v) => v.id === s.selectedVehicleId) || s.vehicles[0];
@@ -551,6 +587,16 @@ let garageTab = 'overview';
 let editingGarageRecordId = null;
 let editingGarageDocumentId = null;
 let editingId = null;
+// Carpool (v3.50) state. Declared early: renderSummary/renderAll run
+// before the Carpool section below is reached.
+let tripsCarpoolTab = 'trips';
+let editingCarpoolId = null;
+let carpoolStatus = 'received';
+let carpoolStatusTouched = false;
+let carpoolReceivedTouched = false;
+let carpoolLastTotal = 0;
+let cpViewYear = new Date().getFullYear();
+let cpViewMonth = new Date().getMonth();
 const now = new Date();
 let viewYear = now.getFullYear();
 let viewMonth = now.getMonth(); // 0-11
@@ -1749,6 +1795,7 @@ function renderSummary() {
   $('monthLabel').textContent = monthName(viewYear, viewMonth);
   const t = monthTotals(viewYear, viewMonth);
   try { renderHomeSavings(t); } catch (e) {}
+  try { renderHomeCarpool(); } catch (e) {}
   try { renderDashboard(); } catch (e) {}
   $('statCost').textContent = fmtMoney(t.cost);
   $('heroCost').textContent = fmtMoney(t.cost);
@@ -2033,7 +2080,7 @@ function renderHistory() {
   });
 }
 
-function renderAll() { try { renderVehicleHealthAlert(); } catch (e) {} try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
+function renderAll() { try { renderVehicleHealthAlert(); } catch (e) {} try { renderLowBattery(); } catch (e) {} renderReminders(); renderFinish(); renderSummary(); renderHistory(); updatePreview(); try { syncVehicleChips(); syncLocationChips(); renderVehicleFilters(); renderVehicleList(); renderGarage(); renderTrips(); renderCarpool(); } catch (e) {} try { renderBackupStatus(); } catch (e) {} }
 function renderVehicleFilters() {
   ensureVehicles(settings);
   if (vehicleFilter !== 'all' && !getVehicle(vehicleFilter)) vehicleFilter = 'all';
@@ -3674,7 +3721,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.49';
+const APP_VERSION = '3.50';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -4131,6 +4178,7 @@ function buildBackupObject() {
     garageRecords: (settings.garageRecords || []).map((r) => Object.assign({}, r)),
     garageDocuments: (settings.garageDocuments || []).map((d) => Object.assign({}, d)),
     trips: (settings.trips || []).map((t) => Object.assign({}, t)),
+    carpools: (settings.carpools || []).map((c) => Object.assign({}, c)),
     sessions: sessions.map((s) => Object.assign({}, s)),
     savedLocations: savedLocations.slice()
   };
@@ -4163,8 +4211,9 @@ function renderBackupStatus() {
 async function backupMyData() {
   const msg = $('backupMessage');
   if (!sessions.length && !(settings.garageRecords || []).length &&
-      !(settings.garageDocuments || []).length && !(settings.trips || []).length && settings.vehicles.length <= 1) {
-    msg.textContent = 'No records yet — add a charging session, trip or a My Garage record first, then take a backup.';
+      !(settings.garageDocuments || []).length && !(settings.trips || []).length &&
+      !(settings.carpools || []).length && settings.vehicles.length <= 1) {
+    msg.textContent = 'No records yet — add a charging session, trip, carpool or a My Garage record first, then take a backup.';
     return;
   }
   const filename = backupFilename();
@@ -4256,6 +4305,9 @@ function parseBackupText(text) {
     trips: sanitizeGarageList(
       Array.isArray(data.trips) ? data.trips
         : (data.settings && data.settings.trips), sanitizeTripRecord, 'trip'),
+    carpools: sanitizeGarageList(
+      Array.isArray(data.carpools) ? data.carpools
+        : (data.settings && data.settings.carpools), sanitizeCarpoolRecord, 'carpool'),
     totalInFile: data.sessions.length,
     invalidCount: invalid,
     savedLocations: Array.isArray(data.savedLocations)
@@ -4475,12 +4527,24 @@ function planRestore(backup) {
     if (!existing) { existingTrips[String(item.id)] = item; tripsToAdd.push(item); }
     else if ((item.updatedAt || 0) > (existing.updatedAt || 0)) tripsToUpdate.push(item);
   });
+  const carpoolsToAdd = []; const carpoolsToUpdate = [];
+  const existingCarpools = {};
+  (settings.carpools || []).forEach((c) => { existingCarpools[String(c.id)] = c; });
+  (backup.carpools || []).forEach((raw) => {
+    const item = Object.assign({}, raw);
+    item.vehicleId = vehicleIdMap[item.vehicleId] ||
+      (settings.vehicles.some((v) => v.id === item.vehicleId) ? item.vehicleId : fallbackVehicleId);
+    const existing = existingCarpools[String(item.id)];
+    if (!existing) { existingCarpools[String(item.id)] = item; carpoolsToAdd.push(item); }
+    else if ((item.updatedAt || 0) > (existing.updatedAt || 0)) carpoolsToUpdate.push(item);
+  });
   return { toAdd: toAdd, duplicateCount: duplicates,
     vehiclesToAdd: vehiclesToAdd, vehicleIdMap: vehicleIdMap,
     vehicleUpdates: vehicleUpdates,
     garageRecordsToAdd: mapGarage(backup.garageRecords, settings.garageRecords || []),
     garageDocumentsToAdd: mapGarage(backup.garageDocuments, settings.garageDocuments || []),
     tripsToAdd: tripsToAdd, tripsToUpdate: tripsToUpdate,
+    carpoolsToAdd: carpoolsToAdd, carpoolsToUpdate: carpoolsToUpdate,
     selectedVehicleId: fallbackVehicleId };
 }
 function clearRestorePreview() {
@@ -4505,6 +4569,7 @@ function showRestorePreview(backup, sourceLabel) {
     backup.totalInFile + ' charging records in backup · ' + plan.toAdd.length + ' new · ' +
     ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) + ' new My Garage items · ' +
     ((plan.tripsToAdd || []).length) + ' new trips · ' +
+    ((plan.carpoolsToAdd || []).length) + ' new carpool rides · ' +
     plan.duplicateCount + ' duplicates (will be skipped)' +
     (backup.invalidCount ? ' · ' + backup.invalidCount + ' invalid (will be skipped)' : '') + '.';
   // Only pre-tick settings restore when this phone has no saved settings.
@@ -4545,6 +4610,7 @@ function confirmRestore() {
   ensureVehicles(settings);
   const addedVehicles = plan.vehiclesToAdd || [];
   const keptTripsBeforeRestore = (settings.trips || []).slice();
+  const keptCarpoolsBeforeRestore = (settings.carpools || []).slice();
   const mergedGarageRecords = (settings.garageRecords || []).concat(plan.garageRecordsToAdd || []);
   const mergedGarageDocuments = (settings.garageDocuments || []).concat(plan.garageDocumentsToAdd || []);
   if (restoreSettings) {
@@ -4593,6 +4659,12 @@ function confirmRestore() {
     if (i >= 0) mergedTrips[i] = u;
   });
   settings.trips = mergedTrips.concat(plan.tripsToAdd || []);
+  const mergedCarpools = keptCarpoolsBeforeRestore.slice();
+  (plan.carpoolsToUpdate || []).forEach((u) => {
+    const i = mergedCarpools.findIndex((c) => String(c.id) === String(u.id));
+    if (i >= 0) mergedCarpools[i] = u;
+  });
+  settings.carpools = mergedCarpools.concat(plan.carpoolsToAdd || []);
   ensureVehicles(settings);
   formVehicleId = settings.selectedVehicleId;
   sessions = sessions.concat(plan.toAdd);
@@ -4609,7 +4681,8 @@ function confirmRestore() {
   try { scheduleDriveAutoSync(); } catch (e) {}
   msg.textContent = 'Restore complete: ' + plan.toAdd.length + ' charging records and ' +
     ((plan.garageRecordsToAdd || []).length + (plan.garageDocumentsToAdd || []).length) +
-    ' My Garage items and ' + ((plan.tripsToAdd || []).length) + ' trips added, ' +
+    ' My Garage items, ' + ((plan.tripsToAdd || []).length) + ' trips and ' +
+    ((plan.carpoolsToAdd || []).length) + ' carpool rides added, ' +
     plan.duplicateCount + ' duplicates skipped' +
     (backup.invalidCount ? ', ' + backup.invalidCount + ' invalid skipped' : '') + '.' +
     (restoreSettings ? ' Vehicle and electricity-rate settings restored from backup.' : ' Your vehicle and electricity-rate settings were kept.') +
@@ -5025,7 +5098,7 @@ async function restoreFromDrive() {
     if (dlJson) {
       driveSyncState.backupFileId = dlJson.fileId;
       try { backup = parseBackupText(dlJson.text); } catch (e) { backup = null; }
-      if (backup && (backup.sessions.length || (backup.garageRecords || []).length || (backup.garageDocuments || []).length || (backup.trips || []).length)) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
+      if (backup && (backup.sessions.length || (backup.garageRecords || []).length || (backup.garageDocuments || []).length || (backup.trips || []).length || (backup.carpools || []).length)) source = 'Google Drive (' + DRIVE_BACKUP_FILENAME + ')';
       else backup = null; // empty/unreadable JSON: try the CSV below
     }
     if (!backup) {
@@ -5037,7 +5110,7 @@ async function restoreFromDrive() {
       }
     }
     saveDriveSyncState();
-    if (!backup || (!backup.totalInFile && !(backup.garageRecords || []).length && !(backup.garageDocuments || []).length && !(backup.trips || []).length)) {
+    if (!backup || (!backup.totalInFile && !(backup.garageRecords || []).length && !(backup.garageDocuments || []).length && !(backup.trips || []).length && !(backup.carpools || []).length)) {
       clearRestorePreview();
       const text = 'No EV Charging Log backup with records was found in this Google Drive account. ' +
         'On your old phone, open the app, connect Google Drive and tap Backup now once, ' +
@@ -5126,7 +5199,7 @@ function showScreen(name) {
   if (name === 'reports') { try { renderPremiumReports(); } catch (e) {} }
   if (name === 'settings') { try { fillSettings(); } catch (e) {} }
   if (name === 'garage') { try { renderGarage(); renderTrips(); } catch (e) {} }
-  if (name === 'trips') { try { renderTrips(); } catch (e) {} }
+  if (name === 'trips') { try { renderTrips(); renderCarpool(); } catch (e) {} }
   if (name === 'history') { const h = $('historySection'); if (h) setTimeout(() => h.scrollIntoView({ block: 'start' }), 60); }
   if (name === 'stations' && stationState && stationState.center) {
     setTimeout(() => { try { renderStations(); } catch (e) {} }, 80);
@@ -6536,7 +6609,7 @@ async function calculateTripRouteDistance() {
 }
 if ($('tripRouteBtn')) $('tripRouteBtn').addEventListener('click', calculateTripRouteDistance);
 if ($('addTripBtn')) $('addTripBtn').addEventListener('click', () => openTripForm(null));
-if ($('garageTripsBtn')) $('garageTripsBtn').addEventListener('click', () => showScreen('trips'));
+if ($('garageTripsBtn')) $('garageTripsBtn').addEventListener('click', () => { setTripsCarpoolTab('trips'); showScreen('trips'); });
 if ($('tripsBackGarageBtn')) $('tripsBackGarageBtn').addEventListener('click', () => showScreen('garage'));
 if ($('tripCancelBtn')) $('tripCancelBtn').addEventListener('click', closeTripForm);
 if ($('tripVehicle')) $('tripVehicle').addEventListener('change', () => {
@@ -6616,6 +6689,289 @@ if ($('exportTripsBtn')) $('exportTripsBtn').addEventListener('click', async () 
   }
 });
 try { renderTrips(); } catch (e) {}
+
+
+// ---- Carpool (v3.50): rides offered + amount received ----
+// Compact design approved by Seenu: slim Home strip + Trips|Carpool tabs.
+// Amount received is tracked separately and never changes charging cost,
+// savings or cost/km calculations.
+function sortedCarpools() {
+  return (settings.carpools || []).slice().sort((a, b) =>
+    (b.date + '|' + (b.createdAt || 0)).localeCompare(a.date + '|' + (a.createdAt || 0)));
+}
+function carpoolPendingOf(c) {
+  if (!c || c.status === 'received') return 0;
+  return Math.max(round2(Number(c.totalExpected || 0) - Number(c.amountReceived || 0)), 0);
+}
+function carpoolMonthSummary(year, month) {
+  const key = monthKey(year, month);
+  const list = (settings.carpools || []).filter((c) => c.date.slice(0, 7) === key);
+  let received = 0, pending = 0, seats = 0;
+  list.forEach((c) => {
+    received += Number(c.amountReceived || 0);
+    pending += carpoolPendingOf(c);
+    seats += Number(c.seats || 0);
+  });
+  return { count: list.length, seats: seats, received: round2(received),
+    pending: round2(pending), list: list };
+}
+function renderHomeCarpool() {
+  const sub = $('homeCarpoolSub');
+  if (!sub) return;
+  const nowD = new Date();
+  const m = carpoolMonthSummary(nowD.getFullYear(), nowD.getMonth());
+  const mon = nowD.toLocaleString('en-IN', { month: 'short' });
+  sub.textContent = m.count + (m.count === 1 ? ' ride' : ' rides') + ' offered · ' + mon;
+  $('homeCarpoolReceived').textContent = fmtMoney(m.received);
+  const pend = $('homeCarpoolPending');
+  if (pend) {
+    pend.textContent = m.pending > 0 ? fmtMoney(m.pending) + ' pending' : '';
+    pend.classList.toggle('hidden', !(m.pending > 0));
+  }
+}
+function carpoolPaymentLabel(mode) {
+  return mode === 'cash' ? 'Cash' : (mode === 'upi' ? 'UPI' : 'Other');
+}
+function carpoolStatusLabel(c) {
+  if (c.status === 'received') return '✓ Received';
+  if (c.status === 'partial') return '◐ Partial';
+  return '◷ Pending';
+}
+function renderCarpool() {
+  renderHomeCarpool();
+  const listEl = $('carpoolList');
+  if (!listEl) return;
+  document.querySelectorAll('[data-trips-tab]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-trips-tab') === tripsCarpoolTab));
+  if ($('tripsPanel')) $('tripsPanel').classList.toggle('hidden', tripsCarpoolTab !== 'trips');
+  if ($('carpoolPanel')) $('carpoolPanel').classList.toggle('hidden', tripsCarpoolTab !== 'carpool');
+  if ($('cpMonthLabel')) $('cpMonthLabel').textContent = monthName(cpViewYear, cpViewMonth);
+  const m = carpoolMonthSummary(cpViewYear, cpViewMonth);
+  if ($('carpoolSummary')) {
+    $('carpoolSummary').innerHTML =
+      '<div class="carpool-summary-main"><strong>' + fmtMoney(m.received) + '</strong>' +
+      '<small>received · ' + m.count + (m.count === 1 ? ' ride' : ' rides') +
+      ' offered · ' + m.seats + (m.seats === 1 ? ' seat' : ' seats') + '</small></div>' +
+      '<div class="carpool-summary-pending"><strong>' + fmtMoney(m.pending) + '</strong>' +
+      '<small>pending</small></div>';
+  }
+  const rows = sortedCarpools().filter((c) => c.date.slice(0, 7) === monthKey(cpViewYear, cpViewMonth));
+  if (!rows.length) {
+    listEl.innerHTML = '<p class="carpool-empty">No carpool rides yet. Tap + to add.</p>';
+    return;
+  }
+  listEl.innerHTML = rows.map((c) => {
+    const route = (c.fromPlace || c.toPlace)
+      ? esc(c.fromPlace || '—') + ' → ' + esc(c.toPlace || '—') +
+        (c.tripType === 'round' && c.fromPlace ? ' → ' + esc(c.fromPlace) : '')
+      : 'Carpool ride';
+    const pend = carpoolPendingOf(c);
+    return '<button type="button" class="carpool-row" data-carpool-edit="' + esc(c.id) +
+      '" aria-label="Edit carpool on ' + esc(fmtDate(c.date)) + '">' +
+      '<span class="carpool-row-main"><strong>' + esc(fmtDate(c.date)) + ' · ' + route + '</strong>' +
+      '<small>' + (c.tripType === 'round' ? 'Round trip · ' : 'One way · ') +
+      c.seats + (c.seats === 1 ? ' seat' : ' seats') + ' · ' + carpoolPaymentLabel(c.paymentMode) +
+      (c.note ? ' · ' + esc(c.note) : '') + '</small></span>' +
+      '<span class="carpool-row-amt' + (pend > 0 ? ' is-pending' : '') + '">' +
+      fmtMoney(c.amountReceived) + '<small>' + carpoolStatusLabel(c) +
+      (pend > 0 ? ' · ' + fmtMoney(pend) + ' pending' : '') + '</small></span></button>';
+  }).join('');
+  listEl.querySelectorAll('[data-carpool-edit]').forEach((btn) =>
+    btn.addEventListener('click', () => openCarpoolForm(btn.getAttribute('data-carpool-edit'))));
+}
+function setTripsCarpoolTab(tab) {
+  tripsCarpoolTab = tab === 'carpool' ? 'carpool' : 'trips';
+  renderCarpool();
+}
+function openCarpoolHistory() {
+  const nowD = new Date();
+  cpViewYear = nowD.getFullYear(); cpViewMonth = nowD.getMonth();
+  setTripsCarpoolTab('carpool');
+  showScreen('trips');
+}
+function syncCarpoolStatusChips() {
+  document.querySelectorAll('[data-cp-status]').forEach((btn) =>
+    btn.classList.toggle('active', btn.getAttribute('data-cp-status') === carpoolStatus));
+}
+function carpoolFormTotal() {
+  const seats = Number($('cpSeats').value);
+  const per = Number($('cpAmountPerPerson').value);
+  if (!isFinite(seats) || !isFinite(per) || seats < 0 || per < 0) return 0;
+  return round2(seats * per);
+}
+function updateCarpoolFormCalc() {
+  const total = carpoolFormTotal();
+  $('cpTotalExpected').value = fmtMoney(total);
+  // If amount received was auto-filled as the old total and the user has
+  // not typed it themselves, keep it following the new total.
+  if (!carpoolReceivedTouched && Number($('cpAmountReceived').value || 0) === carpoolLastTotal) {
+    $('cpAmountReceived').value = total || '';
+  }
+  carpoolLastTotal = total;
+  if (!carpoolStatusTouched) {
+    const received = Number($('cpAmountReceived').value || 0);
+    carpoolStatus = received <= 0 ? 'pending'
+      : (total > 0 && received < total ? 'partial' : 'received');
+    syncCarpoolStatusChips();
+  }
+}
+function openCarpoolForm(editId) {
+  const c = editId ? (settings.carpools || []).find((x) => String(x.id) === String(editId)) : null;
+  editingCarpoolId = c ? c.id : null;
+  setTripsCarpoolTab('carpool');
+  $('carpoolFormTitle').textContent = c ? 'Edit Carpool' : 'Add Carpool';
+  $('cpSaveBtn').textContent = c ? 'Save Changes' : 'Save Carpool';
+  $('cpDeleteBtn').classList.toggle('hidden', !c);
+  const last = c ? null : sortedCarpools()[0];
+  $('cpDate').value = c ? c.date : localDateStr();
+  $('cpTripType').value = c ? c.tripType : (last ? last.tripType : 'round');
+  $('cpFrom').value = c ? c.fromPlace : (last ? last.fromPlace : '');
+  $('cpTo').value = c ? c.toPlace : (last ? last.toPlace : '');
+  $('cpSeats').value = c ? c.seats : (last ? last.seats : '');
+  $('cpAmountPerPerson').value = c ? c.amountPerPerson : (last ? last.amountPerPerson : '');
+  $('cpPaymentMode').value = c ? c.paymentMode : (last ? last.paymentMode : 'upi');
+  $('cpNote').value = c ? c.note : '';
+  carpoolStatusTouched = !!c;
+  carpoolReceivedTouched = !!c;
+  carpoolStatus = c ? c.status : 'received';
+  carpoolLastTotal = 0;
+  $('cpAmountReceived').value = c ? c.amountReceived : '';
+  updateCarpoolFormCalc();
+  if (c) { carpoolStatus = c.status; syncCarpoolStatusChips(); }
+  $('cpFormMessage').textContent = '';
+  $('carpoolMessage').textContent = '';
+  $('carpoolForm').classList.remove('hidden');
+  try { $('carpoolForm').scrollIntoView({ block: 'start' }); } catch (e) {}
+}
+function closeCarpoolForm() {
+  editingCarpoolId = null;
+  $('carpoolForm').classList.add('hidden');
+  $('cpFormMessage').textContent = '';
+}
+function deleteCarpool(id) {
+  const c = (settings.carpools || []).find((x) => String(x.id) === String(id));
+  if (!c) return;
+  if (!confirm('Delete this carpool ride on ' + fmtDate(c.date) + '?')) return;
+  settings.carpools = settings.carpools.filter((x) => String(x.id) !== String(id));
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+  closeCarpoolForm(); renderAll();
+  $('carpoolMessage').textContent = ok ? 'Carpool ride deleted.' : SAVE_FAIL_MSG;
+}
+function buildCarpoolCsv() {
+  const header = ['Date','Vehicle','From','To','Trip Type','Seats Offered',
+    'Amount Per Person (INR)','Total Expected (INR)','Amount Received (INR)',
+    'Pending (INR)','Payment Mode','Status','Passenger Names / Note','Carpool ID','Updated At'];
+  const lines = [header.map(csvCell).join(',')];
+  sortedCarpools().slice().reverse().forEach((c) => {
+    const v = c.vehicleId ? getVehicle(c.vehicleId) : null;
+    lines.push([c.date, v ? v.name : '', c.fromPlace, c.toPlace,
+      c.tripType === 'round' ? 'Round trip' : 'One way', c.seats,
+      c.amountPerPerson, c.totalExpected, c.amountReceived, carpoolPendingOf(c),
+      carpoolPaymentLabel(c.paymentMode), c.status, c.note, c.id,
+      c.updatedAt ? new Date(c.updatedAt).toISOString() : ''].map(csvCell).join(','));
+  });
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+document.querySelectorAll('[data-trips-tab]').forEach((btn) =>
+  btn.addEventListener('click', () => setTripsCarpoolTab(btn.getAttribute('data-trips-tab'))));
+if ($('homeCarpoolOpen')) $('homeCarpoolOpen').addEventListener('click', openCarpoolHistory);
+if ($('homeCarpoolAdd')) $('homeCarpoolAdd').addEventListener('click', () => {
+  openCarpoolHistory();
+  openCarpoolForm(null);
+});
+if ($('addCarpoolBtn')) $('addCarpoolBtn').addEventListener('click', () => openCarpoolForm(null));
+if ($('cpCancelBtn')) $('cpCancelBtn').addEventListener('click', closeCarpoolForm);
+if ($('cpDeleteBtn')) $('cpDeleteBtn').addEventListener('click', () => {
+  if (editingCarpoolId) deleteCarpool(editingCarpoolId);
+});
+if ($('cpPrevMonth')) $('cpPrevMonth').addEventListener('click', () => {
+  cpViewMonth--; if (cpViewMonth < 0) { cpViewMonth = 11; cpViewYear--; } renderCarpool();
+});
+if ($('cpNextMonth')) $('cpNextMonth').addEventListener('click', () => {
+  cpViewMonth++; if (cpViewMonth > 11) { cpViewMonth = 0; cpViewYear++; } renderCarpool();
+});
+document.querySelectorAll('[data-cp-status]').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    carpoolStatus = btn.getAttribute('data-cp-status');
+    carpoolStatusTouched = true;
+    syncCarpoolStatusChips();
+  }));
+['cpSeats','cpAmountPerPerson'].forEach((id) => {
+  if ($(id)) $(id).addEventListener('input', updateCarpoolFormCalc);
+});
+if ($('cpAmountReceived')) $('cpAmountReceived').addEventListener('input', () => {
+  carpoolReceivedTouched = true;
+  updateCarpoolFormCalc();
+});
+if ($('carpoolForm')) $('carpoolForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const msg = $('cpFormMessage');
+  const date = $('cpDate').value;
+  const seats = $('cpSeats').value === '' ? null : Number($('cpSeats').value);
+  const per = $('cpAmountPerPerson').value === '' ? null : Number($('cpAmountPerPerson').value);
+  const received = $('cpAmountReceived').value === '' ? null : Number($('cpAmountReceived').value);
+  if (!isValidDateStr(date)) { msg.textContent = 'Please choose the carpool date.'; return; }
+  if (seats == null || !isFinite(seats) || Math.floor(seats) !== seats || seats < 1 || seats > 20) {
+    msg.textContent = 'Seats offered must be a whole number from 1 to 20.'; return;
+  }
+  if (per == null || !isFinite(per) || per < 0) {
+    msg.textContent = 'Amount per person must be ₹0 or more.'; return;
+  }
+  if (received == null || !isFinite(received) || received < 0) {
+    msg.textContent = 'Amount received must be ₹0 or more.'; return;
+  }
+  const existing = editingCarpoolId
+    ? (settings.carpools || []).find((x) => String(x.id) === String(editingCarpoolId)) : null;
+  const rec = sanitizeCarpoolRecord({
+    id: existing ? existing.id : 'carpool-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    vehicleId: existing && existing.vehicleId ? existing.vehicleId : settings.selectedVehicleId,
+    date: date,
+    tripType: $('cpTripType').value,
+    fromPlace: $('cpFrom').value.trim(),
+    toPlace: $('cpTo').value.trim(),
+    seats: seats,
+    amountPerPerson: per,
+    totalExpected: round2(seats * per),
+    amountReceived: received,
+    paymentMode: $('cpPaymentMode').value,
+    status: carpoolStatus,
+    note: $('cpNote').value.trim(),
+    createdAt: existing ? existing.createdAt : Date.now(),
+    updatedAt: Date.now()
+  });
+  if (!rec) { msg.textContent = 'Please check the carpool values and try again.'; return; }
+  if (!Array.isArray(settings.carpools)) settings.carpools = [];
+  if (existing) settings.carpools = settings.carpools.map((x) => String(x.id) === String(rec.id) ? rec : x);
+  else settings.carpools.push(rec);
+  // Show the saved ride's month so the user sees it in the list.
+  cpViewYear = Number(rec.date.slice(0, 4));
+  cpViewMonth = Number(rec.date.slice(5, 7)) - 1;
+  const ok = saveAllOrWarn(); scheduleDriveAutoSync();
+  closeCarpoolForm(); renderAll();
+  const pend = carpoolPendingOf(rec);
+  $('carpoolMessage').textContent = ok
+    ? 'Carpool saved: ' + fmtMoney(rec.amountReceived) + ' received' +
+      (pend > 0 ? ' · ' + fmtMoney(pend) + ' pending' : '') +
+      (rec.amountReceived > rec.totalExpected ? ' (more than total expected — kept as received)' : '') + '.'
+    : SAVE_FAIL_MSG;
+});
+if ($('exportCarpoolBtn')) $('exportCarpoolBtn').addEventListener('click', async () => {
+  const msg = $('carpoolMessage');
+  if (!(settings.carpools || []).length) {
+    msg.textContent = 'No carpool rides yet — add a ride first, then export.'; return;
+  }
+  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+  const filename = 'EV-Charging-Log-Carpool-' + d.getFullYear() + '-' +
+    pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.csv';
+  try {
+    const how = await shareTextFile(filename, buildCarpoolCsv(), 'text/csv', 'EV Charging Log carpool export');
+    msg.textContent = how === 'cancelled' ? 'Export cancelled — nothing was shared.'
+      : filename + (how === 'shared' ? ' ready to save from the share list.' : ' downloaded.');
+  } catch (err) {
+    msg.textContent = 'Export did not work on this phone. Please try again.';
+  }
+});
+try { renderCarpool(); } catch (e) {}
 
 // ---- Low battery warning (v3.36, Seenu-approved animated design) ----
 // Last known battery only: newest trip end % or charging end % for the

@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="stylesheet" href="styles.css?v=349">
+<link rel="stylesheet" href="styles.css?v=350">
 </head>
 <body>
 <section id="firstRun" class="first-run hidden" aria-live="polite">
@@ -106,6 +106,14 @@
     <div class="home-actions">
       <button type="button" id="homeAddBtn" class="gold-btn">＋ Add Charging</button>
       <button type="button" id="homeStationsBtn" class="ghost-btn">📍 Find Charging Stations</button>
+    </div>
+    <div class="carpool-strip" aria-label="Carpool this month">
+      <button type="button" id="homeCarpoolOpen" class="carpool-strip-main" aria-label="Open Carpool history">
+        <span class="carpool-strip-icon" aria-hidden="true">🚗</span>
+        <span class="carpool-strip-text"><strong>Carpool</strong><small id="homeCarpoolSub">0 rides offered</small></span>
+        <span class="carpool-strip-amt"><strong id="homeCarpoolReceived">₹0</strong><small>received</small><small id="homeCarpoolPending" class="carpool-pending hidden"></small></span>
+      </button>
+      <button type="button" id="homeCarpoolAdd" class="carpool-plus" aria-label="Add Carpool">＋</button>
     </div>
     <div class="stats">
       <div><span>Electricity used</span><strong id="statUnits">0 units</strong></div>
@@ -415,6 +423,11 @@
   <div class="hello-block"><h1>Trips 🛣️</h1><p class="car-line">Distance, battery used and cost per km</p></div>
   <button type="button" id="tripsBackGarageBtn" class="secondary small">‹ Garage</button>
   <section class="card">
+    <div class="segmented trips-carpool-tabs" role="group" aria-label="Trips or Carpool">
+      <button type="button" data-trips-tab="trips" class="active">🛣️ Trips</button>
+      <button type="button" data-trips-tab="carpool">🚗 Carpool</button>
+    </div>
+    <div id="tripsPanel">
     <h2>🛣️ Trips <span class="premium-badge">⭐ Premium</span></h2>
     <p class="hint" id="tripsGateNote"></p>
     <div id="tripsSummary"></div>
@@ -462,6 +475,55 @@
     <div id="tripList"></div>
     <button type="button" id="exportTripsBtn" class="secondary">📤 Export Trips (CSV)</button>
     <p id="tripsMessage" class="message" role="status"></p>
+    </div>
+    <div id="carpoolPanel" class="hidden">
+      <div class="carpool-head">
+        <h2>🚗 Carpool</h2>
+        <div class="month-nav carpool-month-nav">
+          <button type="button" id="cpPrevMonth" aria-label="Previous carpool month">‹</button>
+          <strong id="cpMonthLabel"></strong>
+          <button type="button" id="cpNextMonth" aria-label="Next carpool month">›</button>
+        </div>
+      </div>
+      <div class="carpool-summary" id="carpoolSummary"></div>
+      <button type="button" id="addCarpoolBtn" class="gold-btn carpool-add-btn">＋ Add Carpool</button>
+      <form id="carpoolForm" class="hidden carpool-form" novalidate>
+        <h3 id="carpoolFormTitle">Add Carpool</h3>
+        <div class="grid2 carpool-grid">
+          <label>Date<input type="date" id="cpDate" required></label>
+          <label>Trip type<select id="cpTripType"><option value="oneway">One way →</option><option value="round">🔄 Round trip</option></select></label>
+        </div>
+        <div class="grid2 carpool-grid">
+          <label>From<input type="text" id="cpFrom" placeholder="e.g. Kanchipuram" autocomplete="off"></label>
+          <label>To<input type="text" id="cpTo" placeholder="e.g. Siruseri" autocomplete="off"></label>
+        </div>
+        <div class="carpool-grid3">
+          <label>Seats offered<input type="number" id="cpSeats" min="1" max="20" step="1" inputmode="numeric" required></label>
+          <label>₹ / person<input type="number" id="cpAmountPerPerson" min="0" step="0.01" inputmode="decimal" required></label>
+          <label>Total expected<input type="text" id="cpTotalExpected" readonly tabindex="-1" aria-label="Total expected amount"></label>
+        </div>
+        <div class="grid2 carpool-grid">
+          <label>Amount received (₹)<input type="number" id="cpAmountReceived" min="0" step="0.01" inputmode="decimal" required></label>
+          <label>Payment<select id="cpPaymentMode"><option value="upi">UPI</option><option value="cash">Cash</option><option value="other">Other</option></select></label>
+        </div>
+        <div class="field-label carpool-status-label">Status</div>
+        <div class="chips carpool-status-chips" role="group" aria-label="Carpool payment status">
+          <button type="button" class="chip active" data-cp-status="received">✓ Received</button>
+          <button type="button" class="chip" data-cp-status="partial">◐ Partial</button>
+          <button type="button" class="chip" data-cp-status="pending">◷ Pending</button>
+        </div>
+        <label class="carpool-note-label">Passenger names / note (optional)<input type="text" id="cpNote" placeholder="e.g. Name 1, Name 2" autocomplete="off"></label>
+        <div class="actions carpool-actions">
+          <button type="submit" class="primary" id="cpSaveBtn">Save Carpool</button>
+          <button type="button" id="cpCancelBtn" class="secondary">Cancel</button>
+          <button type="button" id="cpDeleteBtn" class="danger hidden">🗑 Delete</button>
+        </div>
+        <p id="cpFormMessage" class="message" role="status"></p>
+      </form>
+      <div id="carpoolList"></div>
+      <button type="button" id="exportCarpoolBtn" class="secondary">📤 Export Carpool (CSV)</button>
+      <p id="carpoolMessage" class="message" role="status"></p>
+    </div>
   </section>
 </div>
 <div class="screen" id="screen-reports" data-screen="reports">
@@ -817,7 +879,7 @@
     <p class="hint">Our goal is to make EV ownership easy and transparent for every user. No complicated accounts. Your charging records stay under your control.</p>
     <p class="hint"><strong>Developer:</strong> Seenu Kanniyappan<br>
     <strong>Support:</strong> <a href="mailto:support.evcharginglog@gmail.com">support.evcharginglog@gmail.com</a><br>
-    <strong>App version:</strong> <span id="aboutVersion">3.49</span></p>
+    <strong>App version:</strong> <span id="aboutVersion">3.50</span></p>
     <p class="hint"><a href="https://evcharginglog.github.io/Ev-Charging/ev-charging-log/privacy.html">Privacy Policy</a></p>
     <button type="button" id="aboutCompareBtn" class="secondary">⭐ See Free vs Premium</button>
   </section>
@@ -845,6 +907,6 @@
   </div>
 </section>
 
-<script src="script.js?v=349"></script>
+<script src="script.js?v=350"></script>
 </body>
 </html>
