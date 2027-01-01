@@ -3721,7 +3721,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---- Premium panel + Support & Feedback (v1.5) ----
-const APP_VERSION = '3.50';
+const APP_VERSION = '3.51';
 if ($('aboutVersion')) $('aboutVersion').textContent = APP_VERSION;
 const SUPPORT_EMAIL = 'support.evcharginglog@gmail.com';
 
@@ -6718,9 +6718,11 @@ function carpoolMonthSummary(year, month) {
 function renderHomeCarpool() {
   const sub = $('homeCarpoolSub');
   if (!sub) return;
-  const nowD = new Date();
-  const m = carpoolMonthSummary(nowD.getFullYear(), nowD.getMonth());
-  const mon = nowD.toLocaleString('en-IN', { month: 'short' });
+  // v3.51: follow the Home month selector (viewYear/viewMonth), not
+  // always the current month, so Dec view shows Dec carpool totals.
+  const m = carpoolMonthSummary(viewYear, viewMonth);
+  const mon = new Date(viewYear, viewMonth, 1)
+    .toLocaleString('en-IN', { month: 'short' }) + ' ' + viewYear;
   sub.textContent = m.count + (m.count === 1 ? ' ride' : ' rides') + ' offered · ' + mon;
   $('homeCarpoolReceived').textContent = fmtMoney(m.received);
   const pend = $('homeCarpoolPending');
@@ -6784,8 +6786,8 @@ function setTripsCarpoolTab(tab) {
   renderCarpool();
 }
 function openCarpoolHistory() {
-  const nowD = new Date();
-  cpViewYear = nowD.getFullYear(); cpViewMonth = nowD.getMonth();
+  // Open history on the month selected on Home (v3.51).
+  cpViewYear = viewYear; cpViewMonth = viewMonth;
   setTripsCarpoolTab('carpool');
   showScreen('trips');
 }
